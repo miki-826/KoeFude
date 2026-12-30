@@ -37,7 +37,7 @@ public sealed class LlmServer(string toolsDir, string modelPath) : IDisposable
         {
             if (_disposed) return;
             bool gpu = placement == LlmPlacement.Auto && Vram.FreeMb() >= NeedForGpu && (_gpuName ??= FindGpu()) is not null;
-            Failed = false;
+            Failed = false; WantsCpu = false; _slow = 0;
             Failed = !(await LaunchAsync(gpu) || (gpu && await LaunchAsync(false))) && !_disposed;
         }
         finally { _switch.Release(); StateChanged?.Invoke(); }
@@ -47,17 +47,18 @@ public sealed class LlmServer(string toolsDir, string modelPath) : IDisposable
     public async Task YieldIfNeededAsync()
     {
         if (_disposed || !IsReady) return;
-        if (OnGpu && Vram.FreeMb() is >= 0 and < EvictBelow) await StartAsync(LlmPlacement.CpuOnly);
+        if (OnGpu && (WantsCpu || Vram.FreeMb() is >= 0 and < EvictBelow)) await StartAsync(LlmPlacement.CpuOnly);
         else if (HasDied()) await StartAsync(LlmPlacement.CpuOnly);
     }
 
     private int _slow;
+    public bool WantsCpu { get; private set; }
     /// <summary>空きがあるように見えても、ゲームと取り合うと GPU は CPU の何倍も遅くなる。2回続いたら CPU に移る。</summary>
     public void ReportSpeed(TimeSpan took, int outputLength)
     {
         if (!OnGpu) return;
         _slow = took.TotalMilliseconds > 2500 + 40 * outputLength ? _slow + 1 : 0;
-        if (_slow >= 2) { _slow = 0; _ = Task.Run(() => StartAsync(LlmPlacement.CpuOnly)); }
+        if (_slow >= 2) { _slow = 0; WantsCpu = true; } // 処理の途中で止めないよう、移るのは文を入れ終えてから
     }
 
     private int _retries;

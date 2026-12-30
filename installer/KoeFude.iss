@@ -81,8 +81,8 @@ begin
   RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#Id}');
   RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run', '{#Id}');
   Data := ExpandConstant('{localappdata}\{#Id}\models');
-  if DirExists(Data) and not UninstallSilent then
-    if MsgBox('AIのデータ（約1.9GB）と、設定・単語帳も削除しますか？' + #13#10 + '残しておくと、入れ直したときにすぐ使えます。', mbConfirmation, MB_YESNO) = IDYES then
+  if (DirExists(Data) or DirExists(ExpandConstant('{userappdata}\{#Id}'))) and not UninstallSilent then
+    if MsgBox('AIのデータ（約1.9GB）と、設定・単語帳も削除しますか？' + #13#10 + '残しておくと、入れ直したときにすぐ使えます。', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
       DelTree(Data, True, True, True);
       RemoveDir(ExpandConstant('{localappdata}\{#Id}'));

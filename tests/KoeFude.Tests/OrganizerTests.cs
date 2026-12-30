@@ -38,7 +38,7 @@ public class OrganizerTests(ITestOutputHelper log)
     public void 説明は前の頼みごとから離れない()
     {
         var md = Build("見積もりを送ってほしいです。これは急ぎなんだよね、今日中に必要だから。あと名刺も注文してほしい");
-        Assert.Contains("1. 見積もりを送ってください。これは急ぎだ。今日中に必要だから。\n2. 名刺も注文してください。", md);
+        Assert.Contains("1. 見積もりを送ってください。これは急ぎだ。今日中に必要だから。\n2. あと名刺も注文してください。", md);
     }
 
     // 話したまま残すべき文。語尾を直すと意味が変わる
@@ -58,15 +58,25 @@ public class OrganizerTests(ITestOutputHelper log)
     [InlineData("まあまあ良かった")]
     [InlineData("飲み物はいつもの")]
     [InlineData("新しいアプリを作りたいんだけど")]
+    [InlineData("はじめまして")]
+    [InlineData("この件に関して")]
+    [InlineData("どうして")]
+    [InlineData("だんだん寒くなってきて")]
+    [InlineData("昨日は友達と映画を見て")]
+    [InlineData("あとの分は明日送って")]
+    [InlineData("あと全部やって")]
+    [InlineData("母が迎えに来てほしい")]
+    [InlineData("母が迎えに来てほしいから、三時に出るよ")]
     public void 迷う文は話したまま(string s) => Assert.Equal(s + "。", Build(s));
 
     [Theory]
-    [InlineData("なんかあったら連絡して", "なんかあったら連絡してください。")]
+    [InlineData("なんかあったら連絡して", "なんかあったら連絡して。")]
     [InlineData("あとは文字も大きくしてほしい", "文字も大きくしてください。")]
-    [InlineData("あと一つ買ってきて", "あと一つ買ってきてください。")]
+    [InlineData("あと一つ買ってきて", "あと一つ買ってきて。")]
     [InlineData("中止にしないでください", "中止にしないでください。")]
+    [InlineData("穏やかな、落ち着いた曲を探してほしい", "穏やかな、落ち着いた曲を探してください。")]
     [InlineData("静かな、落ち着ける店を予約してほしい", "静かな、落ち着ける店を予約してください。")]
-    [InlineData("明日の3時までに資料を先輩に送って。", "明日の3時までに資料を先輩に送ってください。")]
+    [InlineData("明日の3時までに資料を先輩に送って。", "明日の3時までに資料を先輩に送って。")]
     [InlineData("来週の水曜日に作品を公開する予定です。", "来週の水曜日に作品を公開する予定です。")]
     public void 短い用件は一文のまま(string input, string expected) => Assert.Equal(expected, Build(input, "見出し"));
 
@@ -77,6 +87,16 @@ public class OrganizerTests(ITestOutputHelper log)
         Assert.DoesNotContain("上がってください", md);
         Assert.Contains("会議に出てください。", md);
     }
+
+    [Theory]
+    [InlineData("昨日業者に見積もりのメールを送って、それからずっと返事が来ないんだよね、電話で確認してほしいです、よろしくね", "送ってください")]
+    [InlineData("パスワードを変えて、それから入れなくなったんだよね、原因を調べてほしいです、急いでるので早めだと助かる", "変えてください")]
+    [InlineData("一週間使ってみて、あと気になったのは音の大きさなんだよね、もう少し小さくしてほしいです、夜も使うから", "使ってみてください")]
+    public void 済んだことを命令にしない(string s, string bad) => Assert.DoesNotContain(bad, Build(s));
+
+    [Fact]
+    public void 合図が無くても説明は前の頼みごとに付く() =>
+        Assert.Contains("1. 見積もりを送ってください。これは急ぎだ。今日中に必要だから。\n2. 名刺も注文してください。", Build("見積もりを送ってほしいです。これは急ぎなんだよね、今日中に必要だから。名刺も注文してほしいです"));
 
     [Fact]
     public void 品物の並びは途中で切らない() =>

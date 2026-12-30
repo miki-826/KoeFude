@@ -75,7 +75,7 @@ public partial class App : Application, IAppController
         // 画面を閉じている間も、録音中の表示をライト/ダークに合わせる
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, a) => { if (a.Category == Microsoft.Win32.UserPreferenceCategory.General) Dispatcher.BeginInvoke(() => { if (_window is null) Wpf.Ui.Appearance.ApplicationThemeManager.ApplySystemTheme(); }); };
         _llm.StateChanged += () => Dispatcher.BeginInvoke(() => { if (State.Phase == AppPhase.Ready) SetReady(); _ = _refiner.WarmUpAsync(Settings.Mode, _glossary.Words); });
-        _watch.Tick += async (_, _) => await Task.Run(async () => { await _llm.YieldIfNeededAsync(); await _llm.RetryIfFailedAsync(Settings.Placement); });
+        _watch.Tick += async (_, _) => { if (!_recording && _tail.IsCompleted) await Task.Run(async () => { await _llm.YieldIfNeededAsync(); await _llm.RetryIfFailedAsync(Settings.Placement); }); };
         BuildTray();
 
         bool ready = _models.IsComplete;
@@ -88,6 +88,7 @@ public partial class App : Application, IAppController
     private async Task LoadAsync()
     {
         SetState(AppPhase.Loading, "準備しています。10秒ほどかかります。");
+        await _tail; _asr?.Dispose(); _asr = null; // 取り直した後の読み込みで、前の分を抱えたままにしない
         try
         {
             _asr = await Task.Run(() => { var a = new HaasRecognizer(_models.AsrDir); a.Transcribe(new float[16000], AsrMode.Intended); return a; });
@@ -130,12 +131,12 @@ public partial class App : Application, IAppController
         : !_llm.IsReady ? "話せます。文章を整える機能は準備中です。"
         : _llm.OnGpu ? "話せます。GPUで速く動いています。" : "話せます。ゲームの邪魔をしないよう、CPUで動いています。");
 
-    private void SetLast(string text) { if (_unsent.Count == 0) LastText = text; LastTextChanged?.Invoke(); }
+    private void SetLast(string text) { LastText = string.Join("\n", _unsent.Append(text)); LastTextChanged?.Invoke(); }
 
     /// <summary>入れられなかった文は、コピーされるまで貯めておく。次の発話で消さない。</summary>
     private void Keep(string text)
     {
-        if (_unsent.Count >= 20) _unsent.RemoveAt(0);
+        if (_unsent.Count >= 200) _unsent.RemoveAt(0);
         _unsent.Add(text); LastText = string.Join("\n", _unsent); LastTextChanged?.Invoke();
     }
 
@@ -209,7 +210,15 @@ public partial class App : Application, IAppController
         if (!_rec.Start(Settings.Microphone)) _notice = "選んだマイクが見つからないので、Windowsの既定のマイクで録りました";
     }
 
-    private void OnCancelled() { if (!_recording) return; EndRecording(); _rec.Abort(); _overlay.Message("取り消しました", 1); }
+    private void OnCancelled() { if (!_recording) return; EndRecording(); _rec.Abort(); ShowLate("取り消しました", 1); }
+
+    /// <summary>録音中で見せられなかった警告があれば、そちらを先に見せる。</summary>
+    private void ShowLate(string? message, double seconds)
+    {
+        if (_late is { } t) { _late = null; _overlay.Message(t, 5); }
+        else if (message is null) _overlay.Dismiss();
+        else _overlay.Message(message, seconds);
+    }
 
     private void EndRecording() { _recording = false; _hook.ListenEscape = false; }
 
@@ -217,7 +226,7 @@ public partial class App : Application, IAppController
     {
         if (!_recording) return;
         EndRecording();
-        if (Stopwatch.GetElapsedTime(_pressedAt).TotalMilliseconds < 250) { _rec.Abort(); _overlay.Dismiss(); return; }
+        if (Stopwatch.GetElapsedTime(_pressedAt).TotalMilliseconds < 250) { _rec.Abort(); ShowLate(null, 0); return; }
         _overlay.Working("聞き取り中");
         var target = TextInserter.CurrentWindow();
         var notice = _notice;
@@ -229,20 +238,22 @@ public partial class App : Application, IAppController
     private async Task ProcessAsync(Task previous, float[] pcm, WriteMode mode, Glossary glossary, IntPtr target, string? notice)
     {
         await previous;
+        string? unsaved = null;
         // 次の録音が始まっていたら、その表示を消さない
         void Show(Action a) { if (!_recording) a(); }
         try
         {
-            if (!HasVoice(pcm)) { Show(() => _overlay.Message("声が入っていませんでした。マイクを確認してください")); return; }
+            if (!HasVoice(pcm)) { Show(() => ShowLate("声が入っていませんでした。マイクを確認してください", 3)); return; }
             var heard = TextTidy.JoinScripts(glossary.Apply(await Task.Run(() => _asr!.Transcribe(pcm, AsrMode.Intended))));
-            if (heard.Length == 0) { Show(() => _overlay.Message("聞き取れませんでした")); return; }
-            SetLast(heard);
+            if (heard.Length == 0) { Show(() => ShowLate("聞き取れませんでした", 3)); return; }
+            SetLast(unsaved = heard);
             if (mode != WriteMode.Raw) Show(() => _overlay.Working($"{Names.Of(mode)}中"));
             var result = await Task.Run(() => _refiner.RefineAsync(heard, mode, glossary.Words));
             var text = glossary.Apply(result.Text);
             if (text.Trim().Length == 0) text = heard;
             SetLast(text);
             var outcome = await TextInserter.InsertAsync(text, target);
+            unsaved = null;
             if (outcome != InsertOutcome.Done) Keep(text);
             var trouble = outcome switch
             {
@@ -260,7 +271,7 @@ public partial class App : Application, IAppController
                 else _overlay.Dismiss();
             });
         }
-        catch (Exception ex) { Log.Write(ex); Show(() => _overlay.Message("処理に失敗しました。もう一度話してください", 4)); }
+        catch (Exception ex) { Log.Write(ex); if (unsaved is not null) Keep(unsaved); Show(() => _overlay.Message("処理に失敗しました。聞き取れた分は右下のアイコンからコピーできます", 4)); }
     }
 
     private static bool HasVoice(float[] pcm)

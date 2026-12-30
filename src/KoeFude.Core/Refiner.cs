@@ -114,18 +114,18 @@ public sealed class Refiner(LlmServer server)
     public async Task WarmUpAsync(WriteMode mode, IReadOnlyCollection<string> glossary)
     {
         if (mode == WriteMode.Raw || !server.IsReady) return;
-        try { using var c = new CancellationTokenSource(30000); await AskAsync("テストです", mode, glossary, c.Token); } catch { /* 本番の呼び出しで改めて扱う */ }
+        try { using var c = new CancellationTokenSource(30000); await AskAsync("テストです", mode, glossary, c.Token, true); } catch { /* 本番の呼び出しで改めて扱う */ }
     }
 
-    private async Task<string> AskAsync(string text, WriteMode mode, IReadOnlyCollection<string> glossary, CancellationToken ct)
+    private async Task<string> AskAsync(string text, WriteMode mode, IReadOnlyCollection<string> glossary, CancellationToken ct, bool warm = false)
     {
         var (rule, shots) = Prompts[mode == WriteMode.Organize ? WriteMode.Clean : mode];
         var sys = Common + rule;
         if (glossary.Count > 0) sys += "\n固有名詞の正しい表記: " + string.Join("、", glossary.Take(40));
-        return await SendAsync(sys, shots.Select(x => (Wrap(x.Item1), x.Item2)), Wrap(text), 64 + text.Length * 3 / 2, ct);
+        return await SendAsync(sys, shots.Select(x => (Wrap(x.Item1), x.Item2)), Wrap(text), 64 + text.Length * 3 / 2, ct, warm);
     }
 
-    private async Task<string> SendAsync(string system, IEnumerable<(string, string)> shots, string user, int maxTokens, CancellationToken ct)
+    private async Task<string> SendAsync(string system, IEnumerable<(string, string)> shots, string user, int maxTokens, CancellationToken ct, bool warm = false)
     {
         var msgs = new List<object> { new { role = "system", content = system } };
         foreach (var (u, a) in shots) { msgs.Add(new { role = "user", content = u }); msgs.Add(new { role = "assistant", content = a }); }
@@ -139,15 +139,19 @@ public sealed class Refiner(LlmServer server)
             }),
         };
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", server.ApiKey);
-        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var clock = System.Diagnostics.Stopwatch.StartNew(); int length = 0;
+        try
+        {
         using var res = await _http.SendAsync(req, ct);
         res.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
         var choice = doc.RootElement.GetProperty("choices")[0];
         if (choice.TryGetProperty("finish_reason", out var why) && why.GetString() == "length") return ""; // 途中で切れた文は使わない
         var said = (choice.GetProperty("message").GetProperty("content").GetString() ?? "").Trim();
-        server.ReportSpeed(clock.Elapsed, said.Length);
+        length = said.Length;
         return said;
+        }
+        finally { if (!warm) server.ReportSpeed(clock.Elapsed, length); } // 時間切れも「遅い」に数える
     }
 
     private static string Wrap(string s) => $"【発話】\n{s}\n【清書】";
@@ -163,7 +167,7 @@ public static partial class OutputGuard
     {
         if (string.IsNullOrWhiteSpace(output)) return "清書が空";
         if (output.Contains("【発話】") || output.Contains("【清書】") || output.Contains("think>")) return "清書の形式が崩れた";
-        bool fixedUp = HasCorrection(input);
+        bool fixedUp = Swap().IsMatch(input);
         double ratio = (double)output.Length / input.Length;
         if (ratio > (mode == WriteMode.Clean ? 1.3 : 2.2) + 12.0 / input.Length) return "清書が長すぎる";
         if (input.Length >= 20 && ratio < (mode == WriteMode.Clean && !fixedUp ? 0.6 : 0.3)) return "清書が短すぎる";
@@ -185,7 +189,7 @@ public static partial class OutputGuard
         {
             var mine = Content().Matches(Fold(output)).Select(m => m.Value).ToHashSet();
             double Kept(string t) { var w = Content().Matches(Fold(t)).Select(m => m.Value).ToArray(); return w.Length < 3 ? 1 : (double)w.Count(mine.Contains) / w.Length; }
-            if (!fixedUp && Organizer.Pieces(input).Any(p => Kept(p) < 0.6) || Kept(input) < (fixedUp ? 0.5 : 0.75)) return "話した内容が抜けた";
+            if (!fixedUp && Organizer.Pieces(input).Any(p => Kept(p) < 0.6) || !fixedUp && input.Split('、', '。', '？').Any(p => Kept(p) < 0.5) || Kept(input) < (fixedUp ? 0.5 : 0.75)) return "話した内容が抜けた";
         }
 
         // 清書は元の言葉をほぼ使い回すはず。知らない言葉が多ければ「返事」とみなす
@@ -216,8 +220,9 @@ public static partial class OutputGuard
     }
 
     // 言い直しの合図。1回につき、数字や打ち消しが1つ消えてもよい
-    [GeneratedRegex("違う|違った|ちがう|じゃなくて|じゃない|ではなく|(?:^|[、。])いや|間違え|訂正")] private static partial Regex Swap();
-    [GeneratedRegex("(?:いただけ|もらえ|くれ|ください)ません")] private static partial Regex AskingNot();
+    // 「設定が違うから」「ゴミじゃないから」は言い直しではない
+    [GeneratedRegex("(?:^|[、。]|あ)(?:違う|違った|ちがう)(?=[、。])|じゃなくて|じゃない、|ではなくて?、|(?:^|[、。])いや、|間違えた|訂正")] private static partial Regex Swap();
+    [GeneratedRegex("(?:いただけ|もらえ|くれ|ください)(?:ません|ない)|申し訳(?:ありません|ございません|ない)|すみません|(?:なければ|なきゃ|なくては)(?:なりません|ならない|いけません|いけない)?|なくなり")] private static partial Regex AskingNot();
     [GeneratedRegex("ない|なし|なく(?!なっ|て(?!は))|なかっ|ません|ず(?=に|、|。)")] private static partial Regex Not();
     private static int Negation(string s) => Not().Count(AskingNot().Replace(s, ""));
 
@@ -240,16 +245,20 @@ public static partial class OutputGuard
         return Terms().Matches(output).Any(m => sample.Contains(m.Value) && !input.Contains(m.Value));
     }
 
-    [GeneratedRegex("[〇一二三四五六七八九十百]+(?=時|分|日|月|年|人|個|円|回|つ|本|枚|点|歳|度|週|番|台|件|千|万)")] private static partial Regex KanjiNumber();
+    [GeneratedRegex("[0-9〇一二三四五六七八九十百千万]{1,14}(?=時|分|日|月|年|人|個|円|回|つ|本|枚|点|歳|度|週|番|台|件|階|名|秒|号|杯|匹|冊|組)")] private static partial Regex KanjiNumber();
 
     /// <summary>「三時」と「3時」を同じ数字として比べる。</summary>
-    private static string Fold(string s) => KanjiNumber().Replace(s.Normalize(System.Text.NormalizationForm.FormKC).Replace("もう一回", "再度").Replace("もう一度", "再度"), m =>
+    private static string Fold(string s) => KanjiNumber().Replace(s.Normalize(System.Text.NormalizationForm.FormKC).Replace(",", "").Replace("もう一回", "再度").Replace("もう一度", "再度"), m =>
     {
-        if (!m.Value.Any("十百".Contains)) return string.Concat(m.Value.Select(c => "〇一二三四五六七八九".IndexOf(c)));
-        int total = 0, digit = 0;
+        long total = 0, section = 0, num = 0;
         foreach (var c in m.Value)
-            if (c is '十' or '百') { total += Math.Max(1, digit) * (c == '十' ? 10 : 100); digit = 0; } else digit = "〇一二三四五六七八九".IndexOf(c);
-        return (total + digit).ToString();
+            switch (c)
+            {
+                case '十' or '百' or '千': section += Math.Max(1, num) * (c == '十' ? 10 : c == '百' ? 100 : 1000); num = 0; break;
+                case '万': total += Math.Max(1, section + num) * 10000; section = num = 0; break;
+                default: num = num * 10 + (char.IsAsciiDigit(c) ? c - '0' : "〇一二三四五六七八九".IndexOf(c)); break;
+            }
+        return (total + section + num).ToString();
     }).ToLowerInvariant();
 }
 

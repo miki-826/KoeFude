@@ -39,8 +39,12 @@ public sealed class ModelStore(string dir)
         bool broken = false;
         foreach (var f in (files ?? Files).Where(f => File.Exists(Full(f))))
         {
-            string sha; using (var s = File.OpenRead(Full(f))) sha = Convert.ToHexStringLower(await SHA256.HashDataAsync(s));
-            if (sha != f.Sha256) { File.Delete(Full(f)); broken = true; }
+            string sha = "";
+            try { using var s = File.OpenRead(Full(f)); sha = Convert.ToHexStringLower(await SHA256.HashDataAsync(s)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // 読めないものは壊れているのと同じ
+            if (sha == f.Sha256) continue;
+            broken = true;
+            try { File.Delete(Full(f)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
         return broken;
     }

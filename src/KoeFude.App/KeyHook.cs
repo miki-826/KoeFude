@@ -65,6 +65,7 @@ public sealed class KeyHook : IDisposable
                     // 選べないキーは普段どおり通す。選んでいる途中で他のアプリに移っても、入力を止めない
                     if (Names.IsAllowedTrigger(k.Vk)) { Capturing = false; _ignoreUntilUp = k.Vk; return 1; }
                 }
+                else if (k.Vk == TriggerKey && !_down && (_passed || !Armed)) { _passed = down; } // 押した通知を通したら、離した通知も通す
                 else if ((Armed || _down) && k.Vk == TriggerKey || (_down && up && k.Vk == _heldKey))
                 {
                     if (down)
@@ -92,6 +93,7 @@ public sealed class KeyHook : IDisposable
         return CallNextHookEx(IntPtr.Zero, code, w, l);
     }
 
+    private bool _passed;
     private int _heldKey, _lastDown, _ignoreUntilUp;
     private static void Post(Action? a) { if (a is not null) System.Windows.Application.Current?.Dispatcher.BeginInvoke(a); }
 
