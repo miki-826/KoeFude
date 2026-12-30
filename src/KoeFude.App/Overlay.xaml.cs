@@ -2,17 +2,20 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
 namespace KoeFude;
 
+/// <summary>録音中の小さな表示。ゲームの上に出るので、小さく、クリックもフォーカスも奪わない。</summary>
 public partial class Overlay : Window
 {
     private readonly DispatcherTimer _hide = new();
     public Overlay()
     {
         InitializeComponent();
-        _hide.Tick += (_, _) => { _hide.Stop(); Hide(); };
+        _hide.Tick += (_, _) => Dismiss();
+        SizeChanged += (_, _) => Place();
         SourceInitialized += (_, _) =>
         {
             var h = new WindowInteropHelper(this).Handle;
@@ -21,22 +24,33 @@ public partial class Overlay : Window
         };
     }
 
-    public void Recording(string mode) { Stroke.Clear(); Present($"{mode}で録音中", "Shu", true); }
-    public void Opening() { Stroke.Clear(); Present("マイクを準備中", "InkSoft", true); }
-    public void Working(string text) { Stroke.Clear(); Present(text, "Ink", true); }
+    public void Opening() { Stroke.Clear(); Dot.Opacity = 0.25; Present(null, false, "マイクを準備中"); }
+    public void Recording(string mode) { Dot.Opacity = 1; Present(null, false, $"{mode}で録音中"); }
+    public void Working(string text) => Present(text, true, text);
     public void Level(float v) => Stroke.Push(v);
-    public void Message(string text, double seconds = 3) { Present(text, "Ink", false); _hide.Interval = TimeSpan.FromSeconds(seconds); _hide.Start(); }
-    public void Dismiss() { _hide.Stop(); Hide(); }
+    public void Message(string text, double seconds = 3) { Present(text, false, text); _hide.Interval = TimeSpan.FromSeconds(seconds); _hide.Start(); }
+    public void Dismiss() { _hide.Stop(); Slide.BeginAnimation(TranslateTransform.XProperty, null); Hide(); }
 
-    private void Present(string text, string brush, bool stroke)
+    private void Present(string? text, bool busy, string spoken)
     {
         _hide.Stop();
-        Label.Text = text;
-        Stroke.Ink = (Brush)FindResource(brush);
-        Stroke.Visibility = stroke ? Visibility.Visible : Visibility.Collapsed;
-        var a = SystemParameters.WorkArea;
-        Left = a.Left + (a.Width - Width) / 2; Top = a.Bottom - Height - 24;
+        Voice.Visibility = text is null ? Visibility.Visible : Visibility.Collapsed;
+        Label.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
+        Label.Text = text ?? "";
+        Track.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        System.Windows.Automation.AutomationProperties.SetName(this, spoken);
+        // コマ数を落として、ゲームの描画を邪魔しない
+        var move = new DoubleAnimation(-34, 104, TimeSpan.FromSeconds(1.1)) { RepeatBehavior = RepeatBehavior.Forever };
+        Timeline.SetDesiredFrameRate(move, 20);
+        Slide.BeginAnimation(TranslateTransform.XProperty, busy && SystemParameters.ClientAreaAnimation ? move : null);
         if (!IsVisible) Show();
+        Place();
+    }
+
+    private void Place()
+    {
+        var a = SystemParameters.WorkArea;
+        Left = a.Left + (a.Width - ActualWidth) / 2; Top = a.Bottom - ActualHeight - 12;
     }
 
     [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr h, int i);

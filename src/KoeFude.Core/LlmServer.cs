@@ -3,6 +3,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace KoeFude.Core;
 
@@ -18,6 +20,8 @@ public sealed class LlmServer(string toolsDir, string modelPath) : IDisposable
     private Process? _proc;
     private readonly object _life = new(); // 起動と終了処理が入れ違わないようにする
     private bool _disposed;
+    private readonly string _exe = Path.Combine(toolsDir, "llama-vulkan", "llama-server.exe");
+    private string? _gpuName;
 
     public string BaseUrl { get; private set; } = "";
     public string ApiKey { get; private set; } = "";
@@ -32,7 +36,7 @@ public sealed class LlmServer(string toolsDir, string modelPath) : IDisposable
         try
         {
             if (_disposed) return;
-            bool gpu = placement == LlmPlacement.Auto && Vram.FreeMb() >= NeedForGpu;
+            bool gpu = placement == LlmPlacement.Auto && Vram.FreeMb() >= NeedForGpu && (_gpuName ??= FindGpu()) is not null;
             Failed = false;
             Failed = !(await LaunchAsync(gpu) || (gpu && await LaunchAsync(false))) && !_disposed;
         }
@@ -47,6 +51,24 @@ public sealed class LlmServer(string toolsDir, string modelPath) : IDisposable
         else if (HasDied()) await StartAsync(LlmPlacement.CpuOnly);
     }
 
+    /// <summary>空き VRAM は NVIDIA の値を見ているので、動かす先も同じ GPU にそろえる。内蔵 GPU が先頭に並ぶ PC がある。</summary>
+    private string? FindGpu()
+    {
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo(_exe, "--list-devices") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })!;
+            _job.Add(p);
+            var text = new StringBuilder(); object gate = new();
+            p.OutputDataReceived += (_, e) => { lock (gate) text.AppendLine(e.Data); }; p.ErrorDataReceived += (_, e) => { lock (gate) text.AppendLine(e.Data); };
+            p.BeginOutputReadLine(); p.BeginErrorReadLine();
+            if (!p.WaitForExit(15000)) { p.Kill(); return null; }
+            p.WaitForExit();
+            var m = Regex.Match(text.ToString(), @"^\s*(\w+): NVIDIA", RegexOptions.Multiline);
+            return m.Success ? m.Groups[1].Value : null;
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { return null; }
+    }
+
     private bool HasDied()
     {
         lock (_life) try { return _proc is { HasExited: true }; } catch (InvalidOperationException) { return false; }
@@ -58,11 +80,11 @@ public sealed class LlmServer(string toolsDir, string modelPath) : IDisposable
         int port = FreePort();
         BaseUrl = $"http://127.0.0.1:{port}";
         ApiKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-        var psi = new ProcessStartInfo(Path.Combine(toolsDir, gpu ? "llama-vulkan" : "llama-cpu", "llama-server.exe"))
+        var psi = new ProcessStartInfo(_exe)
         { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
         foreach (var a in new[] { "-m", modelPath, "--host", "127.0.0.1", "--port", $"{port}", "-c", "4096", "-np", "1", "-t", "4", "--poll", "0", "--no-ui", "-ngl", gpu ? "99" : "0" })
             psi.ArgumentList.Add(a);
-        if (gpu) { psi.ArgumentList.Add("--device"); psi.ArgumentList.Add("Vulkan0"); }
+        psi.ArgumentList.Add("--device"); psi.ArgumentList.Add(gpu ? _gpuName! : "none"); // none なら VRAM に触れない
         psi.Environment["LLAMA_API_KEY"] = ApiKey; // 引数に書くと他のプロセスから見える
         Process proc;
         lock (_life)

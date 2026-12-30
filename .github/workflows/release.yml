@@ -1,0 +1,23 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: "10.0.x" }
+      - run: dotnet test tests/KoeFude.Tests -c Release
+      - shell: pwsh
+        run: ./build.ps1
+      - uses: actions/upload-artifact@v4
+        with: { name: KoeFude-Setup, path: "dist/KoeFude-Setup-*" }
+      - if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist/KoeFude-Setup-*).FullName --draft --title "声筆 $env:GITHUB_REF_NAME" --generate-notes

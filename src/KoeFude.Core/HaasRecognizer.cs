@@ -21,6 +21,8 @@ public sealed class HaasRecognizer : IDisposable
         using var eo = new SessionOptions { IntraOpNumThreads = threads, InterOpNumThreads = 1 };
         // 待機中にスレッドが空回りすると、ゲームの CPU 時間を奪うので切る
         eo.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");
+        // 既定では一度使ったメモリを抱え続け、長く話すほど膨らむ。ゲームに返すほうを優先する（1.2GB → 0.7GB、20秒の発話で +0.5秒）
+        eo.EnableCpuMemArena = false; eo.EnableMemoryPattern = false;
         using var so = new SessionOptions { IntraOpNumThreads = 1, InterOpNumThreads = 1 };
         _enc = new InferenceSession(Pick("encoder"), eo);
         _dec = new InferenceSession(Pick("decoder"), so);

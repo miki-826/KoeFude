@@ -1,0 +1,24 @@
+<Page x:Class="KoeFude.Views.SettingsPage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml" Title="設定" FontFamily="{StaticResource Ui}">
+  <StackPanel MaxWidth="760" Margin="20,12,20,28">
+    <TextBlock Style="{StaticResource PageTitle}" Text="設定" Margin="0,0,0,14"/>
+    <ui:CardControl Icon="{ui:SymbolIcon Mic24}" Margin="0,0,0,4">
+      <ui:CardControl.Header><StackPanel><TextBlock Style="{StaticResource Body}" Text="マイク"/><TextBlock Style="{StaticResource Note}" Text="声を拾う機器を選びます"/></StackPanel></ui:CardControl.Header>
+      <ComboBox x:Name="Mic" Width="230" AutomationProperties.Name="マイク"/>
+    </ui:CardControl>
+    <ui:CardControl Icon="{ui:SymbolIcon Power24}" Margin="0,0,0,4">
+      <ui:CardControl.Header><StackPanel><TextBlock Style="{StaticResource Body}" Text="パソコンの起動時に自動で始める"/><TextBlock Style="{StaticResource Note}" Text="画面は出さず、右下のアイコンだけで待ちます"/></StackPanel></ui:CardControl.Header>
+      <ui:ToggleSwitch x:Name="Auto" OnContent="オン" OffContent="オフ" AutomationProperties.Name="パソコンの起動時に自動で始める"/>
+    </ui:CardControl>
+    <ui:CardControl Icon="{ui:SymbolIcon TopSpeed24}" Margin="0,0,0,4">
+      <ui:CardControl.Header><StackPanel><TextBlock Style="{StaticResource Body}" Text="空きがあるときはGPUを使う"/><TextBlock Style="{StaticResource Note}" Text="文章を整えるのが速くなります。ゲームがGPUを使い始めたら自動で譲ります"/></StackPanel></ui:CardControl.Header>
+      <ui:ToggleSwitch x:Name="Gpu" OnContent="オン" OffContent="オフ" AutomationProperties.Name="空きがあるときはGPUを使う"/>
+    </ui:CardControl>
+    <TextBlock Style="{StaticResource Section}" Text="このアプリについて"/>
+    <ui:CardControl>
+      <ui:CardControl.Icon><ui:ImageIcon Source="/Assets/KoeFude.png" Width="28" Height="28"/></ui:CardControl.Icon>
+      <ui:CardControl.Header><StackPanel><TextBlock x:Name="About" Style="{StaticResource Body}"/><TextBlock Style="{StaticResource Note}" Text="声も文章も、このPCの中だけで処理します"/></StackPanel></ui:CardControl.Header>
+      <ui:Button Content="GitHubを開く" Icon="{ui:SymbolIcon Open24}" Click="OnProject"/>
+    </ui:CardControl>
+  </StackPanel>
+</Page>

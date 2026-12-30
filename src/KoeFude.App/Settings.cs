@@ -10,9 +10,10 @@ public sealed class Settings
     public WriteMode Mode { get; set; } = WriteMode.Clean;
     public LlmPlacement Placement { get; set; } = LlmPlacement.Auto;
     public string? Microphone { get; set; } // 名前の先頭一致。null は Windows の既定
-    public string Glossary { get; set; } = "VRChat = ブイアールチャット\nGitHub = giithab、ギットハブ\nUnity = ユニティ\nPython = パイソン\nBlender = ブレンダー\nObsidian = オブシディアン\nClaude Code = クロードコード\nAI";
+    public string Glossary { get; set; } = "VRChat = ブイアールチャット\nGitHub = giithab、ギットハブ\nUnity = ユニティ\nPython = パイソン\nBlender = ブレンダー\nObsidian = オブシディアン\nClaude Code = クロードコード\nGit = ギット\nAI";
 
-    private static string File_ => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "KoeFude", "settings.json");
+    internal static string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "KoeFude");
+    private static string File_ => Path.Combine(Folder, "settings.json");
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     public static Settings Load()

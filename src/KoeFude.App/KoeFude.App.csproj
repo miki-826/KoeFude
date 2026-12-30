@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <AssemblyName>KoeFude</AssemblyName>
     <RootNamespace>KoeFude</RootNamespace>
     <UseWPF>true</UseWPF>
@@ -9,11 +9,25 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/KoeFude.ico</ApplicationIcon>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SatelliteResourceLanguages>ja</SatelliteResourceLanguages>
+    <Version>0.2.0</Version>
+    <!-- タスクマネージャーやファイルの詳細に出る名前 -->
+    <AssemblyTitle>声筆</AssemblyTitle>
+    <Product>声筆 (KoeFude)</Product>
+    <Description>声筆 - 話すと文章になる音声入力</Description>
+    <Company>miki-826</Company>
+    <Copyright>© 2026 miki-826</Copyright>
+    <NeutralLanguage>ja-JP</NeutralLanguage>
   </PropertyGroup>
   <ItemGroup>
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
+    <Resource Include="Assets/KoeFude.ico" />
+    <Resource Include="Assets/KoeFude.png" />
     <ProjectReference Include="../KoeFude.Core/KoeFude.Core.csproj" />
     <PackageReference Include="NAudio" Version="2.*" />
+    <PackageReference Include="WPF-UI" Version="4.3.0" />
   </ItemGroup>
 </Project>

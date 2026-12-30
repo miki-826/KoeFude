@@ -27,18 +27,14 @@ public sealed class Refiner(LlmServer server)
             ("これってどうやって使うんだっけ、なんか、使い方を教えて", "これってどうやって使うんだっけ？使い方を教えて。"),
             ("でさ、前に作ったサイトあるじゃん、あれのさ、えっと、色を変えたいんだけど、青とか、いや、緑とかにできるかな、あとは文字も大きくしてほしい", "前に作ったサイトあるじゃん。あれの色を変えたいんだけど、緑とかにできるかな？あとは文字も大きくしてほしい。"),
         ]),
-        [WriteMode.Polite] = ("4. 仕事の相手に送れる、自然な「です・ます」の文にする。内容は足さない。宛名・挨拶・署名は付けない\n5. 誰が何をするかを変えない。相手への頼みごとは「〜していただけますか」と、頼みごとのまま書く\n出力は書き直した文章だけ。",
+        [WriteMode.Polite] = ("4. 仕事の相手に送れる、自然な「です・ます」の文にする。内容は足さない。宛名・挨拶・署名は付けない\n5. あなたは話した本人として書く。「〜とのことですね」のような聞き手の返事にしない。誰が何をするかも変えない。相手への頼みごとは「〜していただけますか」と、頼みごとのまま書く\n出力は書き直した文章だけ。",
         [
             ("えっと明日の会議なんだけど、10時からに変えてほしい", "明日の会議ですが、10時からに変更していただけますでしょうか。"),
             ("これってどうやって使うんだっけ、教えて", "こちらの使い方を教えていただけますでしょうか。"),
             ("帰りに、えっと、封筒とペンを買ってきて", "お帰りの際に、封筒とペンを買ってきていただけますか。"),
+            ("前の店だと、なんか、席が足りないんだよね", "前の店ですと、席が足りないです。"),
+            ("なんでかっていうと、雨で電車が止まってるんだよね", "と申しますのも、雨で電車が止まっているためです。"),
             ("資料まだできてないから、金曜、あ、違う、木曜まで待って", "資料がまだできておりませんので、木曜日までお待ちいただけますでしょうか。"),
-        ]),
-        [WriteMode.Organize] = ("4. 話の要点を、短い見出し1行と「- 」の箇条書きに組み立てる。発話にない内容は足さない。見出しも発話の言葉で付ける。記号は「- 」だけ使う\n出力は組み立てた文章だけ。",
-        [
-            ("えっと、来週の発表なんだけど、まずスライドを作らないといけなくて、あとデモの動画も撮って、で、木曜までに先生に見せる感じかな", "来週の発表の準備\n- スライドを作る\n- デモの動画を撮る\n- 木曜までに先生に見せる"),
-            ("このアプリってさ、起動が遅いのと、あと、文字が小さいのが気になるんだけど、直せるかな", "アプリの気になる点\n- 起動が遅い\n- 文字が小さい\n- 直せるか知りたい"),
-            ("金曜に、あの、先輩に本を返す予定", "金曜の予定\n- 先輩に本を返す"),
         ]),
     };
 
@@ -47,25 +43,72 @@ public sealed class Refiner(LlmServer server)
     public async Task<RefineResult> RefineAsync(string text, WriteMode mode, IReadOnlyCollection<string> glossary, CancellationToken ct = default)
     {
         if (mode == WriteMode.Raw || text.Length == 0) return new(text, false, null);
-        if (!server.IsReady) return new(text, false, "清書AIが動いていない");
+        if (!server.IsReady) return new(mode == WriteMode.Organize ? Organizer.Build(text, Organizer.TopicOf(text)) : text, false, "清書AIが動いていない");
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeSpan.FromSeconds(6 + text.Length * 0.06));
+        limit.CancelAfter(TimeSpan.FromSeconds(mode == WriteMode.Organize ? 10 + text.Length * 0.12 : 6 + text.Length * 0.06));
         try
         {
+            if (mode == WriteMode.Organize) return await OrganizeAsync(text, glossary, limit.Token);
             // 言い直しの解決と言い換えを一度にやらせると、直す前の言葉が残りやすい。先に清書だけ済ませる
             if (mode != WriteMode.Clean && OutputGuard.HasCorrection(text))
             {
                 var first = await RefineAsync(text, WriteMode.Clean, glossary, limit.Token);
                 if (first.UsedLlm) text = first.Text;
             }
-            var output = TextTidy.JoinScripts(await AskAsync(text, mode, glossary, limit.Token));
-            var bad = OutputGuard.Check(text, output, mode, glossary)
-                ?? (mode != WriteMode.Polite && OutputGuard.LeaksExample(text, output, Prompts[mode].shots.Select(s => s.Item2)) ? "例文の言葉が混ざった" : null);
-            return bad is null ? new(output, true, null) : new(text, false, bad);
+            return mode == WriteMode.Polite ? await PoliteAsync(Organizer.DropFillers(text), glossary, limit.Token) : await RefineOnceAsync(text, mode, glossary, limit.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(text, false, "清書が時間切れ"); }
         catch (Exception e) when (e is not OperationCanceledException) { return new(text, false, "清書AIに接続できない"); }
     }
+
+    /// <summary>AI に任せるのは言い直しの解決と見出しだけ。仕分けと組み立ては規則で行い、言葉を変えさせない。</summary>
+    private async Task<RefineResult> OrganizeAsync(string text, IReadOnlyCollection<string> glossary, CancellationToken ct)
+    {
+        var body = new RefineResult(Organizer.DropFillers(text), true, null);
+        string? title = null;
+        try
+        {
+            if (OutputGuard.HasCorrection(text) && await RefineAsync(text, WriteMode.Clean, glossary, ct) is var r) body = r with { Text = Organizer.DropFillers(r.Text) };
+            title = Organizer.TopicOf(body.Text);
+            if (title is null && !Organizer.IsSimple(body.Text)) title = OutputGuard.Title(body.Text, await AskTitleAsync(body.Text, ct));
+        }
+        catch (Exception e) when (e is OperationCanceledException or HttpRequestException) { } // 見出しが間に合わないだけ。本文は出す
+        return body with { Text = Organizer.Build(body.Text, title) };
+    }
+
+    /// <summary>長い話を一度に言い換えさせると、理由と頼みごとが混ざって意味が変わる。切れ目ごとに直す。</summary>
+    private async Task<RefineResult> PoliteAsync(string text, IReadOnlyCollection<string> glossary, CancellationToken ct)
+    {
+        var all = new System.Text.StringBuilder();
+        foreach (var piece in Organizer.Pieces(text))
+        {
+            var r = await RefineOnceAsync(piece.TrimEnd('、', '。') + (piece.EndsWith('？') ? "" : "。"), WriteMode.Polite, glossary, ct);
+            if (!r.UsedLlm) return await RefineOnceAsync(text, WriteMode.Polite, glossary, ct); // 切れ目ごとで駄目なら、全体で一度だけ試す
+            all.Append(r.Text).Append(r.Text[^1] is '。' or '？' ? "" : "。");
+        }
+        return new(all.ToString(), true, null);
+    }
+
+    private async Task<RefineResult> RefineOnceAsync(string text, WriteMode mode, IReadOnlyCollection<string> glossary, CancellationToken ct)
+    {
+        var output = TextTidy.JoinScripts(await AskAsync(text, mode, glossary, ct));
+        var bad = OutputGuard.Check(text, output, mode, glossary)
+            ?? (mode != WriteMode.Polite && OutputGuard.LeaksExample(text, output, Prompts[mode].shots.Select(s => s.Item2)) ? "例文の言葉が混ざった" : null);
+        return bad is null ? new(output, true, null) : new(text, false, bad);
+    }
+
+    private static readonly (string, string)[] TitleShots =
+    [
+        ("前に作ったサイトあるじゃん。あれの色を変えたいんだけど、緑とかにできるかな？あとは文字も大きくしてほしい。", "サイトの色と文字"),
+        ("金曜までにスライドを作って、デモの動画も撮って、先生に見せる感じです。", "先生に見せるスライドと動画"),
+        ("起動が遅いのが気になってて、原因を調べてほしいです。あと設定の画面も分かりにくい。", "起動の遅さと設定の画面"),
+    ];
+
+    private Task<string> AskTitleAsync(string text, CancellationToken ct) => SendAsync(
+        "【文章】が何の話かを、15文字以内の見出し1行にします。文章に出てくる言葉だけを使い、「〜について」「〜の件」は付けません。出力は見出しだけ。",
+        TitleShots.Select(s => (Heading(s.Item1), s.Item2)), Heading(text), 24, ct);
+
+    private static string Heading(string s) => $"【文章】\n{s}\n【見出し】";
 
     /// <summary>共通の指示を先に読ませておき、1 回目の待ち時間を減らす。</summary>
     public async Task WarmUpAsync(WriteMode mode, IReadOnlyCollection<string> glossary)
@@ -76,17 +119,22 @@ public sealed class Refiner(LlmServer server)
 
     private async Task<string> AskAsync(string text, WriteMode mode, IReadOnlyCollection<string> glossary, CancellationToken ct)
     {
-        var (rule, shots) = Prompts[mode];
+        var (rule, shots) = Prompts[mode == WriteMode.Organize ? WriteMode.Clean : mode];
         var sys = Common + rule;
         if (glossary.Count > 0) sys += "\n固有名詞の正しい表記: " + string.Join("、", glossary.Take(40));
-        var msgs = new List<object> { new { role = "system", content = sys } };
-        foreach (var (u, a) in shots) { msgs.Add(new { role = "user", content = Wrap(u) }); msgs.Add(new { role = "assistant", content = a }); }
-        msgs.Add(new { role = "user", content = Wrap(text) });
+        return await SendAsync(sys, shots.Select(x => (Wrap(x.Item1), x.Item2)), Wrap(text), 64 + text.Length * 3 / 2, ct);
+    }
+
+    private async Task<string> SendAsync(string system, IEnumerable<(string, string)> shots, string user, int maxTokens, CancellationToken ct)
+    {
+        var msgs = new List<object> { new { role = "system", content = system } };
+        foreach (var (u, a) in shots) { msgs.Add(new { role = "user", content = u }); msgs.Add(new { role = "assistant", content = a }); }
+        msgs.Add(new { role = "user", content = user });
         using var req = new HttpRequestMessage(HttpMethod.Post, server.BaseUrl + "/v1/chat/completions")
         {
             Content = JsonContent.Create(new
             {
-                messages = msgs, temperature = 0, max_tokens = 64 + text.Length * 3 / 2, cache_prompt = true,
+                messages = msgs, temperature = 0, max_tokens = maxTokens, cache_prompt = true,
                 chat_template_kwargs = new { enable_thinking = false },
             }),
         };
@@ -114,16 +162,18 @@ public static partial class OutputGuard
         if (ratio > (mode == WriteMode.Clean ? 1.3 : 2.2) + 12.0 / input.Length) return "清書が長すぎる";
         if (input.Length >= 20 && ratio < 0.3) return "清書が短すぎる";
 
+        if (mode == WriteMode.Polite && Reply().IsMatch(output) && !Reply().IsMatch(input)) return "聞き手の返事になった";
+
         var source = Fold(input + string.Concat(glossary ?? []));
         var nums = Digits().Matches(source).Select(m => m.Value).ToHashSet();
         var outNums = Digits().Matches(Fold(output)).Select(m => m.Value).ToHashSet();
         if (!outNums.IsSubsetOf(nums)) return "元にない数字が入った";
-        if (mode != WriteMode.Organize && !HasCorrection(input) && Digits().Matches(Fold(input)).Any(m => !outNums.Contains(m.Value))) return "数字が消えた";
+        if (!HasCorrection(input) && Digits().Matches(Fold(input)).Any(m => !outNums.Contains(m.Value))) return "数字が消えた";
 
         // 清書は元の言葉をほぼ使い回すはず。知らない言葉が多ければ「返事」とみなす
         var known = source.ToHashSet();
         var words = Content().Matches(Fold(output)).Select(m => m.Value[0]).ToArray();
-        double limit = mode switch { WriteMode.Clean => 0.8, WriteMode.Organize => 0.7, _ => 0.5 };
+        double limit = mode == WriteMode.Clean ? 0.8 : 0.5;
         if (words.Length >= 4 && words.Count(known.Contains) < words.Length * limit) return "元にない言葉が多い";
 
         if (mode == WriteMode.Clean)
@@ -136,7 +186,18 @@ public static partial class OutputGuard
         return null;
     }
 
-    [GeneratedRegex("違う|違った|ちがう|じゃなくて|ではなく|いや|やっぱ|間違え|訂正")] private static partial Regex Correction();
+    [GeneratedRegex("(?:という|との)ことですね")] private static partial Regex Reply();
+
+    /// <summary>見出しは本文の言葉だけでできていて、短いときだけ使う。</summary>
+    public static string? Title(string body, string title)
+    {
+        title = TextTidy.JoinScripts(title.Trim().TrimStart('#', ' ').Trim('「', '」', '。', ' '));
+        if (title.Length is < 2 or > 24 || title.Contains('\n')) return null;
+        var known = Fold(body).ToHashSet();
+        return Content().Matches(Fold(title)).All(m => known.Contains(m.Value[0])) ? title : null;
+    }
+
+    [GeneratedRegex("違う|違った|ちがう|じゃなくて|ではなく|(?:^|[、。])いや|やっぱ|間違え|訂正")] private static partial Regex Correction();
     public static bool HasCorrection(string s) => Correction().IsMatch(s);
 
     private static IEnumerable<string> Pairs(string s)

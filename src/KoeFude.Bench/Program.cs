@@ -26,4 +26,4 @@ foreach (var f in args[2..])
         Console.WriteLine($"{Path.GetFileNameWithoutExtension(f)} {pcm.Length / 16000.0:F1}s {m,-8} {ms}ms cpu={cpu:F0}ms RTF={ms / (pcm.Length / 16.0):F3} | {text}");
     }
 }
-Console.WriteLine($"RAM {Process.GetCurrentProcess().WorkingSet64 / 1048576}MB");
+Console.WriteLine($"RAM {Process.GetCurrentProcess().WorkingSet64 / 1048576}MB private {Process.GetCurrentProcess().PrivateMemorySize64 / 1048576}MB");

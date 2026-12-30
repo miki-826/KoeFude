@@ -4,3 +4,6 @@ app/
 spike/
 bin/
 obj/
+.agent/
+dist/
+.omc/

@@ -1,22 +1,58 @@
 # 声筆（KoeFude）
 
-キーを押しながら話すと、整った日本語がカーソル位置に入る Windows アプリ。音声認識も清書AIもこのPCの中だけで動く。
+キーを押しながら話すと、整った日本語がカーソルの場所に入る Windows アプリです。
+音声認識も文章を整えるAIも、このPCの中だけで動きます。ゲームをしながらでも使えるように、軽さを優先しています。
 
-## 使い方
-1. `app\KoeFude.exe` を起動する（画面右下にアイコンが出る）
-2. 文字を入れたい場所をクリックする
-3. **右Ctrl を押したまま話し、離す**（Esc で取り消し）
+![ホーム画面](docs/images/home.png)
 
-キー・仕上げ方・単語帳・マイクは設定画面で変えられる。設定は `%APPDATA%\KoeFude\settings.json` に保存される。
+## 入れ方
+1. [Releases](https://github.com/miki-826/KoeFude/releases) から `KoeFude-Setup-…exe` を取得して実行する
+   - 「WindowsによってPCが保護されました」と出たら、**詳細情報 → 実行**を押す（個人開発のため、有料の署名を付けていません）
+2. 開いた画面で **AIのデータを取り込む** を押す（約1.9GB。通信はこの一度だけ）
+3. 文字を入れたい場所をクリックし、**右Ctrl を押したまま話して、離す**（Esc で取り消し）
+
+必要なもの: Windows 10（2004以降）/ 11 の64ビット版、メモリ16GB以上、空き容量3GB。
+NVIDIA の GPU に空きがあれば自動で使い、ゲームが使い始めたら CPU に切り替わります。
+
+## 仕上げ方
+| 種類 | 入る文 |
+|---|---|
+| そのまま | 聞き取った文 |
+| 清書 | 言いよどみと言い直しを消し、句読点を整えた文 |
+| ていねい | 仕事の相手に送れる「です・ます」の文 |
+| 整理 | 背景と指示に分けた Markdown。短い話は一文のまま |
+
+「整理」の例:
+
+> えっと、使ってみたんだけど、録音の画面が大きいから、あの、小さくしてほしくて、あと見た目が質素なんだよね、アイコンを付けてほしいです
+
+```markdown
+## 録音画面の大きさ
+
+使ってみた。
+
+### 指示
+
+1. 録音の画面が大きいから、小さくしてください。
+2. 見た目が質素だ。アイコンを付けてください。
+```
+
+## 困ったとき
+- **文字が入らない**: 管理者として動いているアプリには入れられません。右下のアイコンの「直前の文をコピー」を使ってください
+- **名前や用語を間違える**: 「単語帳」に `正しい書き方 = 聞こえ方` の形で足してください
+- **自動起動をやめたい**: 「設定」で切り替えられます
+
+設定は `%APPDATA%\KoeFude`、AIのデータは `%LOCALAPPDATA%\KoeFude` に保存します。声と文章は保存しません。
 
 ## 開発
-- 設計と実測値: [docs/DESIGN.md](docs/DESIGN.md)
-- ビルド: `dotnet publish src/KoeFude.App -c Release -o app`
-- テスト: `dotnet test tests/KoeFude.Tests`
-- 通し試験: `app\KoeFude.exe --self-test 結果.txt [--cpu] 音声.wav...`
-- 画面とキー監視の試験: `app\KoeFude.exe --ui-test 出力フォルダ`
+.NET 10 SDK が必要です。設計と実測値は [docs/DESIGN.md](docs/DESIGN.md) にあります。
 
-`models/`（音声認識・LLM）と `tools/`（llama.cpp）は `app` と同じ階層に置く。
+```powershell
+dotnet test tests/KoeFude.Tests
+powershell -File build.ps1            # 一式とインストーラーを dist に作る
+KoeFude.exe --self-test 結果.txt [--cpu] 音声.wav 文.txt
+KoeFude.exe --ui-test 出力フォルダ     # 画面の画像とキー監視の確認
+```
 
-## 使っているもの
-Haas-ja v1.5（Apache-2.0）、Qwen3.5-2B（Apache-2.0）、llama.cpp / ONNX Runtime / NAudio（MIT）
+## ライセンス
+[MIT](LICENSE)。使っている部品は [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
