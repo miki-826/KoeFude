@@ -20,6 +20,7 @@ public class CoreTests
     [InlineData("これは燃えるゴミじゃないから出さないで。", "これは燃えるゴミだから出さないで。")]
     [InlineData("昨日と設定が違うから、まだ触らないで。", "昨日と設定が違うから、まだ触って。")]
     [InlineData("前の契約と違うみたいで、会費は3000円です。", "前の契約と違うみたいで、会費です。")]
+    [InlineData("もう一回測ったら2度くらい高く出た。", "再度測ったら2回ほど高く出た。")]
     [InlineData("二階の奥の部屋です。", "三階の奥の部屋です。")]
     [InlineData("牛乳と洗剤を買って、薬局で目薬をもらって、銀行にも寄ってきて。", "牛乳と洗剤を買って、銀行にも寄ってきて。")]
     public void 内容が変わった清書は退ける(string input, string output) => Assert.NotNull(OutputGuard.Check(input, output, WriteMode.Clean));
@@ -32,6 +33,7 @@ public class CoreTests
     [InlineData("資料を送ってもらえないかな。", "資料を送っていただけませんでしょうか。", WriteMode.Polite)]
     [InlineData("明日までに行かなきゃ。", "明日までに行かなければなりません。", WriteMode.Polite)]
     [InlineData("会費は一万五千円です。", "会費は1万5000円です。", WriteMode.Clean)]
+    [InlineData("参加するのは三人です。", "参加するのは3名です。", WriteMode.Polite)]
     [InlineData("会費は三千円です。", "会費は3,000円です。", WriteMode.Clean)]
     public void 正しい直しは通す(string input, string output, WriteMode mode) => Assert.Null(OutputGuard.Check(input, output, mode));
 

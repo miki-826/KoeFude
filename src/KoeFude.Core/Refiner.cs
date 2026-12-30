@@ -177,6 +177,9 @@ public static partial class OutputGuard
         var nums = Digits().Matches(source).Select(m => m.Value).ToHashSet();
         var outNums = Digits().Matches(Fold(output)).Select(m => m.Value).ToHashSet();
         if (!outNums.IsSubsetOf(nums)) return "元にない数字が入った";
+        // 「2度高い」が「2回」になるような、単位だけの入れ替わり
+        var units = Counted().Matches(source).Select(m => m.Value).ToHashSet();
+        if (Counted().Matches(Fold(output)).Any(m => !units.Contains(m.Value))) return "数の単位が変わった";
         // 言い直しで消えてよい数字は、直した回数まで
         int lost = Digits().Matches(Fold(input)).Select(m => m.Value).Distinct().Count(n => !outNums.Contains(n));
         if (lost > Swap().Count(input)) return "数字が消えた";
@@ -245,6 +248,7 @@ public static partial class OutputGuard
         return Terms().Matches(output).Any(m => sample.Contains(m.Value) && !input.Contains(m.Value));
     }
 
+    [GeneratedRegex("[0-9]+(?:時|分|日|月|年|人|個|円|回|つ|本|枚|点|歳|度|週|番|台|件|階|秒|号|杯|匹|冊|組)")] private static partial Regex Counted();
     [GeneratedRegex("[0-9〇一二三四五六七八九十百千万]{1,14}(?=時|分|日|月|年|人|個|円|回|つ|本|枚|点|歳|度|週|番|台|件|階|名|秒|号|杯|匹|冊|組)")] private static partial Regex KanjiNumber();
 
     /// <summary>「三時」と「3時」を同じ数字として比べる。</summary>
@@ -259,7 +263,7 @@ public static partial class OutputGuard
                 default: num = num * 10 + (char.IsAsciiDigit(c) ? c - '0' : "〇一二三四五六七八九".IndexOf(c)); break;
             }
         return (total + section + num).ToString();
-    }).ToLowerInvariant();
+    }).Replace('名', '人').ToLowerInvariant();
 }
 
 public static partial class TextTidy
