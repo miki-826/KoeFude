@@ -51,7 +51,7 @@ public static partial class Organizer
         return KeepsWords(text, md) ? md : text;
     }
 
-    [GeneratedRegex("^(?:これ|それ[はがも]|急ぎ|なるべく|できれば)")] private static partial Regex Follow();
+    [GeneratedRegex("^(?:これ[はがも]|それ[はがも](?!そう)|急ぎ|なるべく|できれば)")] private static partial Regex Follow();
 
     private static string Compose(List<Item> items, string? title)
     {
@@ -101,7 +101,9 @@ public static partial class Organizer
         // 「電源を入れて、で、温度を測ったら…」の「〜て」は話の続き。どこかではっきり頼んでいるときだけ、頼みごととして区切る
         bool asking = parts.Select((p, i) => (p, end: i == parts.Count - 1 || p.EndsWith('。'))).Any(x => IsWish(Bare(x.p)) || (x.end && IsDoing(Bare(x.p))));
         for (int i = parts.Count - 2; i >= 0; i--)
-            if (Bare(parts[i]) is var b && (b.EndsWith('て') || b.EndsWith('で')) && !parts[i].EndsWith('。') && !(asking && IsDoing(b)) && !IsWish(b))
+            if (Bare(parts[i]) is var b && (b.EndsWith('て') || b.EndsWith('で')) && !parts[i].EndsWith('。') && !IsWish(b)
+                // 次も頼みごとなら並べる。「パスワードを変えて、それから入れなくなった」のような経過は一続きに戻す
+                && !(asking && IsDoing(b) && Bare(parts[i + 1]) is var next && (IsWish(next) || IsDoing(next))))
             { parts[i] = b + "、" + Lead().Replace(parts[i + 1], ""); parts.RemoveAt(i + 1); }
         return parts;
     }
@@ -111,6 +113,8 @@ public static partial class Organizer
     // 「母が夕飯を作って」「昨日メールを送って」は出来事。「文字が小さいから大きくして」は頼みごと
     private static bool OthersAct(string s) => s.Contains('が') && !(s.Contains("から") || s.Contains("ので") || s.Contains("けど"));
     private static bool IsDoing(string s) => DoEnd().IsMatch(s) && !OthersAct(s) && !Past().IsMatch(s);
+    // 「田中さんに手伝ってほしい」を「手伝ってください」にすると、頼む相手が入れ替わる
+    [GeneratedRegex("(?:さん|くん|君|ちゃん|さま|様|先生|母|父|兄|姉|弟|妹|妻|夫|親|子|先輩|後輩|友達|みんな|彼|彼女|誰か|業者|店員|部長|課長|社長|担当|人)に")] private static partial Regex AsksOther();
     [GeneratedRegex("昨日|さっき|先週|先月|去年|この前|この間|なって(?:きて)?$|てみて$|関して$|まして$|どうして$")] private static partial Regex Past();
 
     private static List<Item> Split(string text)
@@ -131,7 +135,7 @@ public static partial class Organizer
         if (IsWish(s) || IsDoing(s))
         {
             s = RequestLead().Replace(s, "") is { Length: > 3 } r ? r : s;
-            if (WishEnd().Match(s) is { Success: true } w) s = OthersAct(s) ? s : s[..w.Index] + w.Groups["te"].Value + "ください";
+            if (WishEnd().Match(s) is { Success: true } w) s = OthersAct(s) || AsksOther().IsMatch(s) ? s : s[..w.Index] + w.Groups["te"].Value + "ください";
             else if (PleaseEnd().IsMatch(s)) s = PleaseEnd().Replace(s, "お願いします");
             return new(Kind.Request, s + "。", turned);
         }

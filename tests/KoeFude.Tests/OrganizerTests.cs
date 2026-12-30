@@ -66,6 +66,8 @@ public class OrganizerTests(ITestOutputHelper log)
     [InlineData("あとの分は明日送って")]
     [InlineData("あと全部やって")]
     [InlineData("母が迎えに来てほしい")]
+    [InlineData("母に迎えに来てほしい")]
+    [InlineData("田中さんに手伝ってほしい")]
     [InlineData("母が迎えに来てほしいから、三時に出るよ")]
     public void 迷う文は話したまま(string s) => Assert.Equal(s + "。", Build(s));
 
@@ -93,6 +95,14 @@ public class OrganizerTests(ITestOutputHelper log)
     [InlineData("パスワードを変えて、それから入れなくなったんだよね、原因を調べてほしいです、急いでるので早めだと助かる", "変えてください")]
     [InlineData("一週間使ってみて、あと気になったのは音の大きさなんだよね、もう少し小さくしてほしいです、夜も使うから", "使ってみてください")]
     public void 済んだことを命令にしない(string s, string bad) => Assert.DoesNotContain(bad, Build(s));
+
+    [Fact]
+    public void 経過は指示の一覧に入れない() =>
+        Assert.Contains("パスワードを変えて、それから入れなくなった。原因を調べてください。", Build("パスワードを変えて、それから入れなくなったんだよね、原因を調べてほしいです、急いでるので早めだと助かる"));
+
+    [Fact]
+    public void 別の話は前の頼みごとに付けない() =>
+        Assert.Contains("2. これとは別に看板が壊れてる。直してください。", Build("ポスターを印刷してほしいです。これとは別に看板が壊れてるんだよね、直してほしいです。明日の昼までに終わると助かります"));
 
     [Fact]
     public void 合図が無くても説明は前の頼みごとに付く() =>

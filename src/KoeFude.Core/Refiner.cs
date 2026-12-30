@@ -225,7 +225,7 @@ public static partial class OutputGuard
     // 言い直しの合図。1回につき、数字や打ち消しが1つ消えてもよい
     // 「設定が違うから」「ゴミじゃないから」は言い直しではない
     [GeneratedRegex("(?:^|[、。]|あ)(?:違う|違った|ちがう)(?=[、。])|じゃなくて|じゃない、|ではなくて?、|(?:^|[、。])いや、|間違えた|訂正")] private static partial Regex Swap();
-    [GeneratedRegex("(?:いただけ|もらえ|くれ|ください)(?:ません|ない)|申し訳(?:ありません|ございません|ない)|すみません|(?:なければ|なきゃ|なくては)(?:なりません|ならない|いけません|いけない)?|なくなり")] private static partial Regex AskingNot();
+    [GeneratedRegex("(?:いただけ|もらえ|くれ|ください)(?:ません|ない)(?:でしょうか|ですか|か(?!ら)な?|？|\\?)|申し訳(?:ありません|ございません|ない)|すみません|(?:なければ|なきゃ|なくては)(?:なりません|ならない|いけません|いけない)?|なくなり")] private static partial Regex AskingNot();
     [GeneratedRegex("ない|なし|なく(?!なっ|て(?!は))|なかっ|ません|ず(?=に|、|。)")] private static partial Regex Not();
     private static int Negation(string s) => Not().Count(AskingNot().Replace(s, ""));
 

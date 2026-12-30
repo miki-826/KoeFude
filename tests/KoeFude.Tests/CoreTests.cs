@@ -21,6 +21,8 @@ public class CoreTests
     [InlineData("昨日と設定が違うから、まだ触らないで。", "昨日と設定が違うから、まだ触って。")]
     [InlineData("前の契約と違うみたいで、会費は3000円です。", "前の契約と違うみたいで、会費です。")]
     [InlineData("もう一回測ったら2度くらい高く出た。", "再度測ったら2回ほど高く出た。")]
+    [InlineData("田中さんが手伝ってくれないから、一人でやります。", "田中さんが手伝ってくれるから、一人でやります。")]
+    [InlineData("補助金がもらえないので、やめます。", "補助金がもらえるので、やめます。")]
     [InlineData("二階の奥の部屋です。", "三階の奥の部屋です。")]
     [InlineData("牛乳と洗剤を買って、薬局で目薬をもらって、銀行にも寄ってきて。", "牛乳と洗剤を買って、銀行にも寄ってきて。")]
     public void 内容が変わった清書は退ける(string input, string output) => Assert.NotNull(OutputGuard.Check(input, output, WriteMode.Clean));
