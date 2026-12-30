@@ -1,0 +1,11 @@
+<Window x:Class="KoeFude.Overlay" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:k="clr-namespace:KoeFude"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent" Topmost="True" ShowInTaskbar="False" ShowActivated="False" Focusable="False" IsHitTestVisible="False"
+        Width="560" Height="64" ResizeMode="NoResize" FontFamily="{StaticResource Ui}" Title="声筆 状態表示">
+  <Border Background="{StaticResource Paper}" BorderBrush="{StaticResource Ink}" BorderThickness="1" CornerRadius="6" Margin="4" Padding="16,0">
+    <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <TextBlock x:Name="Label" FontSize="15" FontWeight="Bold" Foreground="{StaticResource Ink}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="516" AutomationProperties.LiveSetting="Polite"/>
+      <k:StrokeView x:Name="Stroke" Grid.Column="1" Height="30" Margin="16,0,0,0" VerticalAlignment="Center"/>
+    </Grid>
+  </Border>
+</Window>
