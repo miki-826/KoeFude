@@ -1,0 +1,51 @@
+name: smoke
+# 下書きリリースのインストーラーを、まっさらな Windows に入れて動かす。公開の前に手で実行する
+on:
+  workflow_dispatch:
+    inputs:
+      tag: { description: "確かめるタグ", required: true }
+permissions:
+  contents: write # 下書きのリリースを読むのに要る
+jobs:
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: 入れる
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ inputs.tag }}" }
+        run: |
+          gh release download $env:TAG -D setup
+          $exe = (Get-ChildItem setup/*.exe).FullName
+          (Get-FileHash $exe).Hash.ToLower()
+          if ((Get-Content "$exe.sha256").Split(' ')[0] -ne (Get-FileHash $exe).Hash.ToLower()) { throw "ハッシュが違います" }
+          $p = Start-Process $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+          if ($p.ExitCode) { throw "インストールに失敗: $($p.ExitCode)" }
+          (Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).KoeFude
+      - name: AIのデータを取る（アプリと同じ場所・同じ版）
+        shell: pwsh
+        run: |
+          $src = Get-Content src/KoeFude.Core/ModelStore.cs -Raw
+          $asr = [regex]::Match($src, 'Asr = "([^"]+)"').Groups[1].Value; $llm = [regex]::Match($src, 'Llm = "([^"]+)"').Groups[1].Value
+          $root = "$env:LOCALAPPDATA\KoeFude\models"; $a = "$root\asr\sherpa-onnx-nemo-haas-ja-v1.5-int8"
+          New-Item -ItemType Directory -Force $a, "$root\llm" | Out-Null
+          foreach ($f in 'tokens.txt','decoder.int8.onnx','joiner.int8.onnx','encoder.int8.onnx','encoder.int8.weights') { curl.exe -sSfL -o "$a\$f" "$asr$f"; if ($LASTEXITCODE) { throw $f } }
+          curl.exe -sSfL -o "$root\llm\Qwen3.5-2B-Q4_K_M.gguf" "${llm}Qwen3.5-2B-Q4_K_M.gguf"; if ($LASTEXITCODE) { throw "llm" }
+      - name: 動かす
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\KoeFude\KoeFude.exe"; $w = $PWD.Path
+          "えっと、明日の会議なんだけど、資料を印刷してほしいです" | Set-Content "$w\t.txt" -Encoding utf8
+          $p = Start-Process $app -ArgumentList '--self-test',"$w\out.txt",'--cpu','--short',"$w\t.txt" -PassThru; $null = $p.Handle
+          if (!$p.WaitForExit(400000)) { throw "時間切れ" }
+          if (Test-Path out.txt) { Get-Content out.txt -Encoding utf8 }
+          if ($p.ExitCode) { throw "通し試験に失敗: $($p.ExitCode)" }
+          $u = Start-Process $app -ArgumentList '--ui-test',"$w\ui" -PassThru; $null = $u.Handle
+          if (!$u.WaitForExit(90000)) { throw "画面試験が時間切れ" }
+          Get-Content ui\result.txt; if ($u.ExitCode) { throw "画面試験に失敗: $($u.ExitCode)" }
+      - name: 消す
+        shell: pwsh
+        run: |
+          Start-Process "$env:LOCALAPPDATA\Programs\KoeFude\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait; Start-Sleep 5
+          if (Test-Path "$env:LOCALAPPDATA\Programs\KoeFude\KoeFude.exe") { throw "残っています" }
