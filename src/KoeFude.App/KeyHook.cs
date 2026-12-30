@@ -18,6 +18,8 @@ public sealed class KeyHook : IDisposable
     public volatile int TriggerKey;
     /// <summary>true の間、次に押されたキーを Captured で知らせる（キーの登録用）。</summary>
     public volatile bool Capturing;
+    /// <summary>まだ使えないうちは、キーを奪わずに普段どおり通す。</summary>
+    public volatile bool Armed = true;
     /// <summary>録音中だけ true。Esc を取り消しとして受け取る。</summary>
     public volatile bool ListenEscape;
 
@@ -57,8 +59,13 @@ public sealed class KeyHook : IDisposable
             if ((k.Flags & 0x10) == 0 || AcceptInjected) // 他のアプリが作ったキー入力は無視
             {
                 if (_ignoreUntilUp == k.Vk) { if (up) _ignoreUntilUp = 0; return 1; }
-                if (Capturing && down) { Capturing = false; _ignoreUntilUp = k.Vk; Post(() => Captured?.Invoke(k.Vk)); return 1; }
-                if (k.Vk == TriggerKey || (_down && up && k.Vk == _heldKey))
+                if (Capturing && down)
+                {
+                    Post(() => Captured?.Invoke(k.Vk));
+                    // 選べないキーは普段どおり通す。選んでいる途中で他のアプリに移っても、入力を止めない
+                    if (Names.IsAllowedTrigger(k.Vk)) { Capturing = false; _ignoreUntilUp = k.Vk; return 1; }
+                }
+                else if ((Armed || _down) && k.Vk == TriggerKey || (_down && up && k.Vk == _heldKey))
                 {
                     if (down)
                     {

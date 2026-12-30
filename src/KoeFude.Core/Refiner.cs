@@ -139,10 +139,15 @@ public sealed class Refiner(LlmServer server)
             }),
         };
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", server.ApiKey);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         using var res = await _http.SendAsync(req, ct);
         res.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync(ct));
-        return (doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString() ?? "").Trim();
+        var choice = doc.RootElement.GetProperty("choices")[0];
+        if (choice.TryGetProperty("finish_reason", out var why) && why.GetString() == "length") return ""; // 途中で切れた文は使わない
+        var said = (choice.GetProperty("message").GetProperty("content").GetString() ?? "").Trim();
+        server.ReportSpeed(clock.Elapsed, said.Length);
+        return said;
     }
 
     private static string Wrap(string s) => $"【発話】\n{s}\n【清書】";
@@ -158,17 +163,30 @@ public static partial class OutputGuard
     {
         if (string.IsNullOrWhiteSpace(output)) return "清書が空";
         if (output.Contains("【発話】") || output.Contains("【清書】") || output.Contains("think>")) return "清書の形式が崩れた";
+        bool fixedUp = HasCorrection(input);
         double ratio = (double)output.Length / input.Length;
         if (ratio > (mode == WriteMode.Clean ? 1.3 : 2.2) + 12.0 / input.Length) return "清書が長すぎる";
-        if (input.Length >= 20 && ratio < 0.3) return "清書が短すぎる";
-
+        if (input.Length >= 20 && ratio < (mode == WriteMode.Clean && !fixedUp ? 0.6 : 0.3)) return "清書が短すぎる";
         if (mode == WriteMode.Polite && Reply().IsMatch(output) && !Reply().IsMatch(input)) return "聞き手の返事になった";
 
-        var source = Fold(input + string.Concat(glossary ?? []));
+        var source = Fold(input + "\n" + string.Join("\n", glossary ?? []));
         var nums = Digits().Matches(source).Select(m => m.Value).ToHashSet();
         var outNums = Digits().Matches(Fold(output)).Select(m => m.Value).ToHashSet();
         if (!outNums.IsSubsetOf(nums)) return "元にない数字が入った";
-        if (!HasCorrection(input) && Digits().Matches(Fold(input)).Any(m => !outNums.Contains(m.Value))) return "数字が消えた";
+        // 言い直しで消えてよい数字は、直した回数まで
+        int lost = Digits().Matches(Fold(input)).Select(m => m.Value).Distinct().Count(n => !outNums.Contains(n));
+        if (lost > Swap().Count(input)) return "数字が消えた";
+
+        // 「しないで」が「して」になるのが一番まずい
+        int not = Negation(input), kept = Negation(output);
+        if (kept > not || kept < not - Swap().Count(input)) return "打ち消しが変わった";
+
+        if (mode == WriteMode.Clean)
+        {
+            var mine = Content().Matches(Fold(output)).Select(m => m.Value).ToHashSet();
+            double Kept(string t) { var w = Content().Matches(Fold(t)).Select(m => m.Value).ToArray(); return w.Length < 3 ? 1 : (double)w.Count(mine.Contains) / w.Length; }
+            if (!fixedUp && Organizer.Pieces(input).Any(p => Kept(p) < 0.6) || Kept(input) < (fixedUp ? 0.5 : 0.75)) return "話した内容が抜けた";
+        }
 
         // 清書は元の言葉をほぼ使い回すはず。知らない言葉が多ければ「返事」とみなす
         var known = source.ToHashSet();
@@ -197,7 +215,14 @@ public static partial class OutputGuard
         return Content().Matches(Fold(title)).All(m => known.Contains(m.Value[0])) ? title : null;
     }
 
+    // 言い直しの合図。1回につき、数字や打ち消しが1つ消えてもよい
+    [GeneratedRegex("違う|違った|ちがう|じゃなくて|じゃない|ではなく|(?:^|[、。])いや|間違え|訂正")] private static partial Regex Swap();
+    [GeneratedRegex("(?:いただけ|もらえ|くれ|ください)ません")] private static partial Regex AskingNot();
+    [GeneratedRegex("ない|なし|なく(?!なっ|て(?!は))|なかっ|ません|ず(?=に|、|。)")] private static partial Regex Not();
+    private static int Negation(string s) => Not().Count(AskingNot().Replace(s, ""));
+
     [GeneratedRegex("違う|違った|ちがう|じゃなくて|ではなく|(?:^|[、。])いや|やっぱ|間違え|訂正")] private static partial Regex Correction();
+    /// <summary>言い直しらしい言葉があるか。</summary>
     public static bool HasCorrection(string s) => Correction().IsMatch(s);
 
     private static IEnumerable<string> Pairs(string s)
@@ -215,7 +240,17 @@ public static partial class OutputGuard
         return Terms().Matches(output).Any(m => sample.Contains(m.Value) && !input.Contains(m.Value));
     }
 
-    private static string Fold(string s) => s.Normalize(System.Text.NormalizationForm.FormKC).ToLowerInvariant();
+    [GeneratedRegex("[〇一二三四五六七八九十百]+(?=時|分|日|月|年|人|個|円|回|つ|本|枚|点|歳|度|週|番|台|件|千|万)")] private static partial Regex KanjiNumber();
+
+    /// <summary>「三時」と「3時」を同じ数字として比べる。</summary>
+    private static string Fold(string s) => KanjiNumber().Replace(s.Normalize(System.Text.NormalizationForm.FormKC).Replace("もう一回", "再度").Replace("もう一度", "再度"), m =>
+    {
+        if (!m.Value.Any("十百".Contains)) return string.Concat(m.Value.Select(c => "〇一二三四五六七八九".IndexOf(c)));
+        int total = 0, digit = 0;
+        foreach (var c in m.Value)
+            if (c is '十' or '百') { total += Math.Max(1, digit) * (c == '十' ? 10 : 100); digit = 0; } else digit = "〇一二三四五六七八九".IndexOf(c);
+        return (total + digit).ToString();
+    }).ToLowerInvariant();
 }
 
 public static partial class TextTidy

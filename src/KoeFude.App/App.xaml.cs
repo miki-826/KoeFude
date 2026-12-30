@@ -27,13 +27,15 @@ public partial class App : Application, IAppController
     private MainWindow? _window;
     private CancellationTokenSource? _download;
     private Task _tail = Task.CompletedTask;
+    private readonly List<string> _unsent = [];
+    private string? _notice, _late; // 入力が終わってから伝えること／録音中で見せられなかった警告
     private long _pressedAt;
     private bool _recording, _quiet;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        DispatcherUnhandledException += (_, x) => { Debug.WriteLine(x.Exception); x.Handled = _tray is not null; }; // 常駐後は、1つの失敗で全体を落とさない
+        DispatcherUnhandledException += (_, x) => { Log.Write(x.Exception); x.Handled = _tray is not null; }; // 常駐後は、1つの失敗で全体を落とさない
         PowerHint.DisableThrottling();
         Wpf.Ui.Appearance.ApplicationThemeManager.ApplySystemTheme();
         if (e.Args.Contains("--ui-test")) { Shutdown(await UiTest.RunAsync(e.Args[^1])); return; }
@@ -67,13 +69,13 @@ public partial class App : Application, IAppController
         _hook.Captured += OnCaptured;
         _rec.Started += () => Dispatcher.BeginInvoke(() => { if (_recording) _overlay.Recording(Names.Of(Settings.Mode)); });
         _rec.Level += v => Dispatcher.BeginInvoke(() => { if (_recording) _overlay.Level(v); });
-        _rec.Interrupted += () => Dispatcher.BeginInvoke(OnReleased); // 録れた分は使う
+        _rec.Interrupted += why => Dispatcher.BeginInvoke(() => { if (_recording) { _notice = why; OnReleased(); } }); // 録れた分は使う
         _rec.Failed += m => { EndRecording(); _overlay.Message(m, 5); };
         Microsoft.Win32.SystemEvents.SessionSwitch += (_, a) => { if (a.Reason == Microsoft.Win32.SessionSwitchReason.SessionLock) Dispatcher.BeginInvoke(OnCancelled); };
         // 画面を閉じている間も、録音中の表示をライト/ダークに合わせる
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += (_, a) => { if (a.Category == Microsoft.Win32.UserPreferenceCategory.General) Dispatcher.BeginInvoke(() => { if (_window is null) Wpf.Ui.Appearance.ApplicationThemeManager.ApplySystemTheme(); }); };
         _llm.StateChanged += () => Dispatcher.BeginInvoke(() => { if (State.Phase == AppPhase.Ready) SetReady(); _ = _refiner.WarmUpAsync(Settings.Mode, _glossary.Words); });
-        _watch.Tick += async (_, _) => await Task.Run(_llm.YieldIfNeededAsync);
+        _watch.Tick += async (_, _) => await Task.Run(async () => { await _llm.YieldIfNeededAsync(); await _llm.RetryIfFailedAsync(Settings.Placement); });
         BuildTray();
 
         bool ready = _models.IsComplete;
@@ -92,12 +94,19 @@ public partial class App : Application, IAppController
         }
         catch (Exception ex)
         {
-            Debug.WriteLine(ex);
-            SetState(AppPhase.DownloadFailed, "AIのデータを読み込めませんでした。もう一度取り込んでください。");
+            Log.Write(ex);
+            bool broken = await Task.Run(() => _models.RemoveBrokenAsync());
+            SetState(AppPhase.DownloadFailed, broken ? "AIのデータが壊れていました。もう一度取り込んでください。" : "AIを読み込めませんでした。他のアプリを閉じてメモリを空けてから、もう一度押してください。");
             OpenWindow(); return;
         }
         SetReady();
         await Task.Run(() => _llm.StartAsync(Settings.Placement));
+        // 起動できない原因がデータの破損なら、やり直しても直らない
+        if (_llm.Failed && await Task.Run(() => _models.RemoveBrokenAsync(ModelStore.Files.Where(f => f.Path.StartsWith("llm")).ToList())))
+        {
+            SetState(AppPhase.DownloadFailed, "文章を整えるAIのデータが壊れていました。もう一度取り込んでください。");
+            OpenWindow(); return;
+        }
         _watch.Start();
     }
 
@@ -112,6 +121,7 @@ public partial class App : Application, IAppController
 
     private void SetState(AppPhase phase, string message, double progress = 0)
     {
+        _hook.Armed = phase is AppPhase.Loading or AppPhase.Ready;
         State = new(phase, progress, message, _llm.IsReady, _llm.Failed, _llm.OnGpu);
         StateChanged?.Invoke();
     }
@@ -120,7 +130,14 @@ public partial class App : Application, IAppController
         : !_llm.IsReady ? "話せます。文章を整える機能は準備中です。"
         : _llm.OnGpu ? "話せます。GPUで速く動いています。" : "話せます。ゲームの邪魔をしないよう、CPUで動いています。");
 
-    private void SetLast(string text) { LastText = text; LastTextChanged?.Invoke(); }
+    private void SetLast(string text) { if (_unsent.Count == 0) LastText = text; LastTextChanged?.Invoke(); }
+
+    /// <summary>入れられなかった文は、コピーされるまで貯めておく。次の発話で消さない。</summary>
+    private void Keep(string text)
+    {
+        if (_unsent.Count >= 20) _unsent.RemoveAt(0);
+        _unsent.Add(text); LastText = string.Join("\n", _unsent); LastTextChanged?.Invoke();
+    }
 
     public void SetMode(WriteMode m) { Settings.Mode = m; Settings.Save(); BuildMenu(); StateChanged?.Invoke(); _ = _refiner.WarmUpAsync(m, _glossary.Words); }
     public void SetMicrophone(string? name) { Settings.Microphone = name; Settings.Save(); }
@@ -141,7 +158,6 @@ public partial class App : Application, IAppController
     {
         bool ok = Names.IsAllowedTrigger(vk);
         if (ok) { Settings.TriggerKey = vk; _hook.TriggerKey = vk; Settings.Save(); if (_tray is not null) _tray.Text = TrayText; }
-        else _hook.Capturing = true; // 選び直せるよう、待ち受けを続ける
         KeyCaptured?.Invoke(vk, ok);
     }
 
@@ -161,8 +177,8 @@ public partial class App : Application, IAppController
         catch (OperationCanceledException) { _download = null; SetState(AppPhase.NeedsModels, "中止しました。次は続きから取り込めます。"); return; }
         catch (Exception ex)
         {
-            Debug.WriteLine(ex); _download = null;
-            SetState(AppPhase.DownloadFailed, ex is IOException ? $"保存できませんでした。{ex.Message}" : "取り込めませんでした。インターネットにつながっているか確かめて、もう一度押してください。");
+            Log.Write(ex); _download = null;
+            SetState(AppPhase.DownloadFailed, ex is UnauthorizedAccessException ? "保存できませんでした。セキュリティソフトが、声筆の保存を止めていないか確かめてください。" : ex is IOException ? $"保存できませんでした。{ex.Message}" : "取り込めませんでした。インターネットにつながっているか確かめて、もう一度押してください。");
             return;
         }
         _download = null;
@@ -174,8 +190,8 @@ public partial class App : Application, IAppController
     public void CopyLast()
     {
         if (LastText is null) { _overlay.Message("まだ何も話していません", 2); return; }
-        try { Clipboard.SetText(LastText); _overlay.Message("コピーしました", 2); }
-        catch (System.Runtime.InteropServices.ExternalException) { _overlay.Message("コピーできませんでした。もう一度試してください", 3); }
+        if (TextInserter.Copy(LastText)) { _unsent.Clear(); _late = null; _overlay.Message("コピーしました", 2); }
+        else _overlay.Message("コピーできませんでした。もう一度試してください", 3);
     }
 
     // ---- 話してから入るまで ----
@@ -189,7 +205,8 @@ public partial class App : Application, IAppController
         _pressedAt = Stopwatch.GetTimestamp();
         _recording = true; _hook.ListenEscape = true;
         _overlay.Opening();
-        _rec.Start(Settings.Microphone);
+        _notice = null;
+        if (!_rec.Start(Settings.Microphone)) _notice = "選んだマイクが見つからないので、Windowsの既定のマイクで録りました";
     }
 
     private void OnCancelled() { if (!_recording) return; EndRecording(); _rec.Abort(); _overlay.Message("取り消しました", 1); }
@@ -203,12 +220,13 @@ public partial class App : Application, IAppController
         if (Stopwatch.GetElapsedTime(_pressedAt).TotalMilliseconds < 250) { _rec.Abort(); _overlay.Dismiss(); return; }
         _overlay.Working("聞き取り中");
         var target = TextInserter.CurrentWindow();
+        var notice = _notice;
         var pcm = await _rec.StopAsync();
         // 前の発話の処理が終わってから順番に入れる。続けて話しても前の文を捨てない
-        _tail = ProcessAsync(_tail, pcm, Settings.Mode, _glossary, target);
+        _tail = ProcessAsync(_tail, pcm, Settings.Mode, _glossary, target, notice);
     }
 
-    private async Task ProcessAsync(Task previous, float[] pcm, WriteMode mode, Glossary glossary, IntPtr target)
+    private async Task ProcessAsync(Task previous, float[] pcm, WriteMode mode, Glossary glossary, IntPtr target, string? notice)
     {
         await previous;
         // 次の録音が始まっていたら、その表示を消さない
@@ -222,22 +240,27 @@ public partial class App : Application, IAppController
             if (mode != WriteMode.Raw) Show(() => _overlay.Working($"{Names.Of(mode)}中"));
             var result = await Task.Run(() => _refiner.RefineAsync(heard, mode, glossary.Words));
             var text = glossary.Apply(result.Text);
+            if (text.Trim().Length == 0) text = heard;
             SetLast(text);
             var outcome = await TextInserter.InsertAsync(text, target);
+            if (outcome != InsertOutcome.Done) Keep(text);
+            var trouble = outcome switch
+            {
+                InsertOutcome.WindowChanged => "画面が変わったので入れていません。右下のアイコンからコピーできます",
+                InsertOutcome.KeysHeld => "Shiftなどが押されたままで入れていません。右下のアイコンからコピーできます",
+                InsertOutcome.Failed => "入力できませんでした。右下のアイコンからコピーできます",
+                _ => null,
+            };
+            if (_recording) _late = trouble ?? _late; // 次の発話が終わってから見せる
             Show(() =>
             {
-                switch (outcome)
-                {
-                    case InsertOutcome.WindowChanged: _overlay.Message("画面が変わったので入れていません。右下のアイコンからコピーできます", 5); break;
-                    case InsertOutcome.KeysHeld: _overlay.Message("Shiftなどが押されたままで入れていません。右下のアイコンからコピーできます", 5); break;
-                    case InsertOutcome.Failed: _overlay.Message("入力できませんでした。右下のアイコンからコピーできます", 5); break;
-                    default:
-                        if (result.FallbackReason is not null) _overlay.Message(mode == WriteMode.Organize ? "言いよどみは残したまま整理しました" : "整えずに、聞き取ったまま入れました", 2); else _overlay.Dismiss();
-                        break;
-                }
+                if ((trouble ?? _late) is { } t) { _late = null; _overlay.Message(t, 5); }
+                else if (notice is not null) _overlay.Message(notice, 4);
+                else if (result.FallbackReason is not null) _overlay.Message(mode == WriteMode.Organize ? "言い直しは直さずに整理しました" : "整えずに、聞き取ったまま入れました", 2);
+                else _overlay.Dismiss();
             });
         }
-        catch (Exception ex) { Debug.WriteLine(ex); Show(() => _overlay.Message("処理に失敗しました。もう一度話してください", 4)); }
+        catch (Exception ex) { Log.Write(ex); Show(() => _overlay.Message("処理に失敗しました。もう一度話してください", 4)); }
     }
 
     private static bool HasVoice(float[] pcm)

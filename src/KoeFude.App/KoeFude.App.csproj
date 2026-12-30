@@ -27,7 +27,7 @@
     <Resource Include="Assets/KoeFude.ico" />
     <Resource Include="Assets/KoeFude.png" />
     <ProjectReference Include="../KoeFude.Core/KoeFude.Core.csproj" />
-    <PackageReference Include="NAudio" Version="2.*" />
+    <PackageReference Include="NAudio" Version="2.4.0" />
     <PackageReference Include="WPF-UI" Version="4.3.0" />
   </ItemGroup>
 </Project>

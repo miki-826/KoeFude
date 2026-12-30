@@ -21,7 +21,7 @@ public sealed class Recorder
 
     public event Action? Started;       // 最初の音が届いた＝話してよい
     public event Action<float>? Level;  // 0〜1
-    public event Action? Interrupted;   // 上限時間・切断。録れた分は StopAsync で取り出せる
+    public event Action<string>? Interrupted; // 上限時間・切断。録れた分は StopAsync で取り出せる。引数は利用者への説明
     public event Action<string>? Failed;
 
     public static List<string> Devices()
@@ -32,10 +32,12 @@ public sealed class Recorder
         return list;
     }
 
-    public void Start(string? name)
+    /// <returns>選んだマイクがあれば true。無ければ Windows の既定で録る</returns>
+    public bool Start(string? name)
     {
         Abort();
-        var w = new WaveInEvent { DeviceNumber = name is null ? -1 : Devices().IndexOf(name), WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 30, NumberOfBuffers = 4 };
+        int number = name is null ? -1 : Devices().IndexOf(name);
+        var w = new WaveInEvent { DeviceNumber = number, WaveFormat = new WaveFormat(16000, 16, 1), BufferMilliseconds = 30, NumberOfBuffers = 4 };
         var t = new Take(w);
         lock (_gate) _take = t;
         w.DataAvailable += (_, e) =>
@@ -53,13 +55,13 @@ public sealed class Recorder
             }
             if (t.Running.TrySetResult()) Started?.Invoke();
             Level?.Invoke(peak);
-            if (full) Interrupted?.Invoke();
+            if (full) Interrupted?.Invoke("2分たったので、ここまでで区切りました");
         };
         w.RecordingStopped += (_, _) =>
         {
             t.Running.TrySetResult();
             bool mine; lock (_gate) mine = _take == t;
-            if (mine) Interrupted?.Invoke(); // こちらから止めていないのに止まった
+            if (mine) Interrupted?.Invoke("マイクが外れたので、ここまでで区切りました"); // こちらから止めていないのに止まった
         };
         try { w.StartRecording(); }
         catch (Exception e) when (e is MmException or InvalidOperationException)
@@ -68,6 +70,7 @@ public sealed class Recorder
             w.Dispose();
             Failed?.Invoke("マイクを開けません。設定で選び直してください");
         }
+        return name is null || number >= 0;
     }
 
     /// <summary>語尾が切れないよう、離してから少しだけ録り続けて止める。</summary>

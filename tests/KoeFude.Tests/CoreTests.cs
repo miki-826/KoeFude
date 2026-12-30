@@ -13,6 +13,20 @@ public class CoreTests
     public void 怪しい清書は退ける(string input, string output) => Assert.NotNull(OutputGuard.Check(input, output, WriteMode.Clean));
 
     [Theory]
+    [InlineData("明日の会議は中止にしないでくださいと伝えて。", "明日の会議は中止にしてくださいと伝えて。")]
+    [InlineData("明日の午後三時に駅前で集合です。", "明日の午後四時に駅前で集合です。")]
+    [InlineData("牛乳を買ってきて。洗剤も買ってきて。病院の予約を取り消して。駅で待ってて。", "牛乳を買ってきて。駅で待ってて。")]
+    [InlineData("やっぱり会費は3000円でお願いします。", "やっぱり会費でお願いします。")]
+    public void 内容が変わった清書は退ける(string input, string output) => Assert.NotNull(OutputGuard.Check(input, output, WriteMode.Clean));
+
+    [Theory]
+    [InlineData("三時からに変更でお願いします。", "3時からに変更でお願いします。", WriteMode.Clean)]
+    [InlineData("明日の会議、10時、あ、違う、11時からになったから連絡して。", "明日の会議、11時からになったから連絡して。", WriteMode.Clean)]
+    [InlineData("前の部屋だと入らないんだよね。", "前の部屋では入らないです。", WriteMode.Polite)]
+    [InlineData("明日の資料を送って。", "明日の資料を送っていただけませんでしょうか。", WriteMode.Polite)]
+    public void 正しい直しは通す(string input, string output, WriteMode mode) => Assert.Null(OutputGuard.Check(input, output, mode));
+
+    [Theory]
     [InlineData("来週の火曜日、あ、違う、水曜日に行く予定です。", "来週の水曜日に行く予定です。")]
     [InlineData("えっと、3時からに変更でお願いします。", "３時からに変更でお願いします。")] // 全角数字は同じ数字
     [InlineData("うん。", "うん。")]

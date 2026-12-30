@@ -10,7 +10,7 @@ public sealed class Settings
     public WriteMode Mode { get; set; } = WriteMode.Clean;
     public LlmPlacement Placement { get; set; } = LlmPlacement.Auto;
     public string? Microphone { get; set; } // 名前の先頭一致。null は Windows の既定
-    public string Glossary { get; set; } = "VRChat = ブイアールチャット\nGitHub = giithab、ギットハブ\nUnity = ユニティ\nPython = パイソン\nBlender = ブレンダー\nObsidian = オブシディアン\nClaude Code = クロードコード\nGit = ギット\nAI";
+    public string Glossary { get; set; } = "GitHub = ギットハブ\nYouTube = ユーチューブ\nAI";
 
     internal static string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "KoeFude");
     private static string File_ => Path.Combine(Folder, "settings.json");
@@ -18,8 +18,20 @@ public sealed class Settings
 
     public static Settings Load()
     {
-        try { return JsonSerializer.Deserialize<Settings>(File.ReadAllText(File_)) ?? new(); }
-        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new(); }
+        try
+        {
+            var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(File_)) ?? new();
+            s.Glossary ??= "";
+            if (!Names.IsAllowedTrigger(s.TriggerKey)) s.TriggerKey = 0xA3;
+            return s;
+        }
+        catch (JsonException e)
+        {
+            // 次の保存で単語帳ごと消えないよう、読めない設定は脇に残す
+            Log.Write(e); try { File.Copy(File_, File_ + ".bak", true); } catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
+            return new();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new(); }
     }
 
     public void Save()
@@ -48,7 +60,7 @@ public static class Names
         _ => System.Windows.Input.KeyInterop.KeyFromVirtualKey(vk).ToString(),
     };
 
-    /// <summary>単独で押しても文字にならないキーだけを許す。文字キーを奪うと普段の入力ができなくなる。</summary>
+    /// <summary>単独で押しても文字にならないキーだけを許す。左の Ctrl・Shift・Alt は Ctrl+C などで毎日使うので選ばせない。</summary>
     public static bool IsAllowedTrigger(int vk) =>
-        vk is >= 0xA0 and <= 0xA5 or 0x5D or 0x1C or 0x1D or 0x91 or 0x13 or 0x2D or (>= 0x70 and <= 0x87);
+        vk is 0xA1 or 0xA3 or 0xA5 or 0x5D or 0x1C or 0x1D or 0x91 or 0x13 or 0x2D or (>= 0x70 and <= 0x87);
 }

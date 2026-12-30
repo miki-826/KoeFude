@@ -11,6 +11,7 @@ if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force $out, $cache | Out-Null
 & $Dotnet publish src/KoeFude.App -c Release -r win-x64 --self-contained -p:PublishReadyToRun=true -p:DebugType=none -o $out
 if ($LASTEXITCODE) { throw "publish に失敗しました" }
+Remove-Item "$out\*.lib"
 
 $zip = "$cache\llama-b13815.zip"
 if (!(Test-Path $zip)) { Invoke-WebRequest $llamaUrl -OutFile $zip -UseBasicParsing }

@@ -32,6 +32,19 @@ public sealed class ModelStore(string dir)
     private bool IsHere(ModelFile f) => new FileInfo(Full(f)) is { Exists: true } i && i.Length == f.Size;
     private string Full(ModelFile f) => Path.Combine(dir, f.Path.Replace('/', Path.DirectorySeparatorChar));
 
+    /// <summary>読み込めなかったときに呼ぶ。中身を照合し、壊れたファイルを消して取り直せるようにする。</summary>
+    /// <returns>壊れたファイルがあったか</returns>
+    public async Task<bool> RemoveBrokenAsync(IReadOnlyList<ModelFile>? files = null)
+    {
+        bool broken = false;
+        foreach (var f in (files ?? Files).Where(f => File.Exists(Full(f))))
+        {
+            string sha; using (var s = File.OpenRead(Full(f))) sha = Convert.ToHexStringLower(await SHA256.HashDataAsync(s));
+            if (sha != f.Sha256) { File.Delete(Full(f)); broken = true; }
+        }
+        return broken;
+    }
+
     public Task DownloadAsync(IProgress<double> progress, CancellationToken ct) => DownloadAsync(Files, progress, ct);
 
     /// <summary>途中で切れても、続きから取り直す。</summary>
@@ -46,8 +59,10 @@ public sealed class ModelStore(string dir)
         foreach (var f in files.Where(f => !IsHere(f)))
         {
             ct.ThrowIfCancellationRequested();
+            long best = 0;
             for (int attempt = 1; ; attempt++)
-                try { await GetAsync(http, f, n => progress.Report((double)(done + n) / total), ct); break; }
+                // 少しでも進んでいるうちは、何度切れてもあきらめない
+                try { await GetAsync(http, f, n => progress.Report((double)(done + n) / total), n => { if (n > best) { best = n; attempt = 1; } progress.Report((double)(done + n) / total); }, ct); break; }
                 catch (Exception e) when (e is HttpRequestException or HttpIOException or InvalidDataException or TimeoutException && attempt < 5) { await Task.Delay(attempt * 1500, ct); }
             done += f.Size;
         }
@@ -56,7 +71,7 @@ public sealed class ModelStore(string dir)
 
     private long PartLength(ModelFile f) => new FileInfo(Full(f) + ".part") is { Exists: true } i ? Math.Min(i.Length, f.Size) : 0;
 
-    private async Task GetAsync(HttpClient http, ModelFile f, Action<long> report, CancellationToken ct)
+    private async Task GetAsync(HttpClient http, ModelFile f, Action<long> check, Action<long> report, CancellationToken ct)
     {
         var path = Full(f); var part = path + ".part";
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -65,13 +80,19 @@ public sealed class ModelStore(string dir)
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buf = new byte[1 << 20]; int n;
             if (file.Length > f.Size) file.SetLength(0);
-            while ((n = await file.ReadAsync(buf, ct)) > 0) hash.AppendData(buf, 0, n);
+            while ((n = await file.ReadAsync(buf, ct)) > 0) { hash.AppendData(buf, 0, n); check(file.Position); }
             if (file.Length < f.Size)
             {
                 using var req = new HttpRequestMessage(HttpMethod.Get, f.Url);
                 if (file.Length > 0) req.Headers.Range = new RangeHeaderValue(file.Length, null);
-                using var res = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                using var slow = CancellationTokenSource.CreateLinkedTokenSource(ct); slow.CancelAfter(30000);
+                HttpResponseMessage got;
+                try { got = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, slow.Token); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException(); }
+                using var res = got;
                 res.EnsureSuccessStatusCode();
+                // 接続確認の画面など、別のものを返されたら保存しない
+                long whole = res.StatusCode == HttpStatusCode.PartialContent ? res.Content.Headers.ContentRange?.Length ?? f.Size : res.Content.Headers.ContentLength ?? f.Size;
+                if (whole != f.Size) throw new InvalidDataException("別のものが返ってきた");
                 if (file.Length > 0 && res.StatusCode != HttpStatusCode.PartialContent) { file.SetLength(0); hash.GetHashAndReset(); }
                 await using var body = await res.Content.ReadAsStreamAsync(ct);
                 while (true)
@@ -86,6 +107,7 @@ public sealed class ModelStore(string dir)
             }
             if (file.Length < f.Size) throw new HttpRequestException("途中で切れた"); // 続きは次の試行で
             if (!Convert.ToHexStringLower(hash.GetHashAndReset()).Equals(f.Sha256)) { file.SetLength(0); throw new InvalidDataException("中身が違う"); }
+            file.Flush(true); // 直後に電源が落ちても、名前だけ正しい壊れたファイルを残さない
         }
         File.Move(part, path, true);
     }

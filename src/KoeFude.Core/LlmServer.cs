@@ -51,6 +51,23 @@ public sealed class LlmServer(string toolsDir, string modelPath) : IDisposable
         else if (HasDied()) await StartAsync(LlmPlacement.CpuOnly);
     }
 
+    private int _slow;
+    /// <summary>空きがあるように見えても、ゲームと取り合うと GPU は CPU の何倍も遅くなる。2回続いたら CPU に移る。</summary>
+    public void ReportSpeed(TimeSpan took, int outputLength)
+    {
+        if (!OnGpu) return;
+        _slow = took.TotalMilliseconds > 2500 + 40 * outputLength ? _slow + 1 : 0;
+        if (_slow >= 2) { _slow = 0; _ = Task.Run(() => StartAsync(LlmPlacement.CpuOnly)); }
+    }
+
+    private int _retries;
+    /// <summary>起動直後はメモリが足りないことがある。間を空けて数回だけやり直す。</summary>
+    public async Task RetryIfFailedAsync(LlmPlacement placement)
+    {
+        if (_disposed || !Failed || _retries >= 3) return;
+        _retries++; await StartAsync(placement); if (IsReady) _retries = 0;
+    }
+
     /// <summary>空き VRAM は NVIDIA の値を見ているので、動かす先も同じ GPU にそろえる。内蔵 GPU が先頭に並ぶ PC がある。</summary>
     private string? FindGpu()
     {
@@ -85,6 +102,7 @@ public sealed class LlmServer(string toolsDir, string modelPath) : IDisposable
         foreach (var a in new[] { "-m", modelPath, "--host", "127.0.0.1", "--port", $"{port}", "-c", "4096", "-np", "1", "-t", "4", "--poll", "0", "--no-ui", "-ngl", gpu ? "99" : "0" })
             psi.ArgumentList.Add(a);
         psi.ArgumentList.Add("--device"); psi.ArgumentList.Add(gpu ? _gpuName! : "none"); // none なら VRAM に触れない
+        if (!gpu) psi.ArgumentList.Add("--no-repack"); // 重みの写しを作らせない。速さは同じで、メモリが約0.5GB減る
         psi.Environment["LLAMA_API_KEY"] = ApiKey; // 引数に書くと他のプロセスから見える
         Process proc;
         lock (_life)

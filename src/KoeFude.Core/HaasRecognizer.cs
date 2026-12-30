@@ -18,6 +18,7 @@ public sealed class HaasRecognizer : IDisposable
     public HaasRecognizer(string dir, int threads = 4)
     {
         string Pick(string stem) => new[] { "int8", "int4" }.Select(q => Path.Combine(dir, $"{stem}.{q}.onnx")).First(File.Exists);
+        OrtEnv.Instance().DisableTelemetryEvents(); // 通信しない約束を、部品にも守らせる
         using var eo = new SessionOptions { IntraOpNumThreads = threads, InterOpNumThreads = 1 };
         // 待機中にスレッドが空回りすると、ゲームの CPU 時間を奪うので切る
         eo.AddSessionConfigEntry("session.intra_op.allow_spinning", "0");

@@ -9,12 +9,16 @@ public partial class HomePage : Page
     private const string How = "離すと、カーソルのある場所に文章が入ります。話している途中で Esc を押すと取り消せます。";
     private readonly IAppController _app = Ui.App;
     private bool _choosing;
+    private readonly System.Windows.Threading.DispatcherTimer _giveUp = new() { Interval = TimeSpan.FromSeconds(10) };
+    private Window? _host;
 
     public HomePage()
     {
         InitializeComponent();
-        Loaded += (_, _) => { _app.StateChanged += ShowState; _app.LastTextChanged += ShowLast; _app.KeyCaptured += OnKey; ShowKey(); ShowState(); ShowLast(); };
-        Unloaded += (_, _) => { _app.StateChanged -= ShowState; _app.LastTextChanged -= ShowLast; _app.KeyCaptured -= OnKey; if (_choosing) Choose(false); };
+        // 選びかけのまま忘れられても、普段の入力に影響させない
+        _giveUp.Tick += (_, _) => Choose(false);
+        Loaded += (_, _) => { _host = Window.GetWindow(this); if (_host is not null) _host.Deactivated += OnAway; _app.StateChanged += ShowState; _app.LastTextChanged += ShowLast; _app.KeyCaptured += OnKey; ShowKey(); ShowState(); ShowLast(); };
+        Unloaded += (_, _) => { if (_host is not null) _host.Deactivated -= OnAway; _app.StateChanged -= ShowState; _app.LastTextChanged -= ShowLast; _app.KeyCaptured -= OnKey; if (_choosing) Choose(false); };
     }
 
     private void ShowKey()
@@ -25,13 +29,15 @@ public partial class HomePage : Page
         ChangeKey.Content = _choosing ? "やめる" : "キーを変更";
     }
 
-    private void Choose(bool on) { _choosing = on; if (on) _app.BeginKeyCapture(); else _app.CancelKeyCapture(); ShowKey(); }
+    private void OnAway(object? s, EventArgs e) { if (_choosing) Choose(false); }
+    private void Choose(bool on) { _choosing = on; _giveUp.Stop(); if (on) _giveUp.Start(); if (on) _app.BeginKeyCapture(); else _app.CancelKeyCapture(); ShowKey(); }
     private void OnChangeKey(object s, RoutedEventArgs e) => Choose(!_choosing);
 
     private void OnKey(int vk, bool accepted)
     {
         if (!_choosing) return;
-        if (accepted) { _choosing = false; ShowKey(); return; }
+        if (accepted) { _choosing = false; _giveUp.Stop(); ShowKey(); return; }
+        if (vk == 0x1B) { Choose(false); return; }
         LeadNote.Text = $"{Names.OfKey(vk)} は普段の入力に使うキーなので選べません。右Ctrl・右Alt・F1〜F24 などを押してください。";
     }
 

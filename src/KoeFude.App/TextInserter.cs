@@ -28,12 +28,7 @@ public static class TextInserter
         if (GetForegroundWindow() != target) return InsertOutcome.WindowChanged;
         if (!TrySnapshot(out var saved)) return Type(text);
 
-        var mine = new DataObject();
-        mine.SetData(DataFormats.UnicodeText, text.Replace("\n", "\r\n"));
-        // Win+V の履歴とクラウド同期に残さない
-        foreach (var f in new[] { "ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard" })
-            mine.SetData(f, new MemoryStream(new byte[4]));
-        if (!TrySet(mine)) { Restore(saved); return Type(text); }
+        if (!Copy(text)) { Restore(saved); return Type(text); }
         uint seq = GetClipboardSequenceNumber();
         bool sent = Send([Key(0x11, false), Key(0x56, false), Key(0x56, true), Key(0x11, true)]);
         await Task.Delay(300);
@@ -41,6 +36,16 @@ public static class TextInserter
         // その間に本人が別のものをコピーしていたら上書きしない
         if (GetClipboardSequenceNumber() == seq) Restore(saved);
         return sent ? InsertOutcome.Done : InsertOutcome.Failed;
+    }
+
+    /// <summary>Win+V の履歴とクラウド同期に残さずにコピーする。</summary>
+    public static bool Copy(string text)
+    {
+        var mine = new DataObject();
+        mine.SetData(DataFormats.UnicodeText, text.Replace("\n", "\r\n"));
+        foreach (var f in new[] { "ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard" })
+            mine.SetData(f, new MemoryStream(new byte[4]));
+        return TrySet(mine);
     }
 
     /// <returns>元どおりに戻せる写しが取れたら true（空なら saved は null）</returns>
